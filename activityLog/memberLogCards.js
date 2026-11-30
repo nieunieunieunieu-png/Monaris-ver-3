@@ -34,8 +34,8 @@ function card(event) {
     embed.setAuthor({ name: clean(event.userName || 'Không rõ người gửi', 80) });
   }
 
-  const content = clean(event.content);
-  const before = clean(event.before);
+  const content = clean(event.content, 1000);
+  const before = clean(event.before, 1000);
   if (event.type === 'edit') {
     embed.addFields(
       { name: 'Trước', value: before || '*(Không có bản lưu)*' },
