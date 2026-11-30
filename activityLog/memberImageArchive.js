@@ -80,11 +80,9 @@ async function archive(job) {
       .setColor(0x8e75cc)
       .setTitle(title)
       .setDescription(
-        '👤 **Người gửi:** <@' + job.userId + '> (' + escape(job.userName) + ')\n' +
-        '📍 **Kênh:** <#' + job.channelId + '>\n' +
-        '🔗 [Xem tin nhắn gốc](' + job.link + ')\n' +
-        '📝 **Nội dung:** ' + escape(job.content.slice(0, 600) || '(chỉ có ảnh)') + '\n' +
-        '📎 **Tên file:** ' + escape(safeName)
+        '**Người gửi:** ' + escape(job.userName) + '\n' +
+        '**Kênh:** <#' + job.channelId + '>\n' +
+        '**Nội dung:** ' + escape(job.content.slice(0, 350) || '(Chỉ có ảnh)')
       )
       .setTimestamp(job.createdAt);
 
