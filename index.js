@@ -91,6 +91,7 @@ require('./activityLog'); // ghi log mọi hoạt động của bot (chỉ lắn
 require('./activityLog/memberLog'); // ghi tin gửi/sửa/xoá của thành viên (chỉ lắng nghe)
 require('./activityLog/memberImageArchive'); // lưu bản sao ảnh người chơi gửi vào kênh log riêng
 require('./activityLog/memberEvents'); // voice/reaction/vào-rời/ban/role/kênh (chỉ lắng nghe)
+require('./activityLog/voiceAudit'); // nhật ký voice riêng: vào/rời/chuyển, tạo/xóa/đổi tên kênh
 require('./activityLog/logSearch'); // lệnh /logtim (Bông)
 require('./keywordFilter'); // đăng ký TRƯỚC các handler khác để xoá tin nhạy cảm sớm nhất có thể
 require('./antiSpam'); // chống spam tin giống nhau ở kênh ANTISPAM_CHANNEL_IDS: cảnh báo -> cấm chat -> ghi tab "Spam Chat"
