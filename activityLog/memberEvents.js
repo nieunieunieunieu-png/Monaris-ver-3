@@ -13,6 +13,7 @@ const {
   MEMBER_LOG_MEMBERS,
   MEMBER_LOG_CHANNELS,
   MEMBER_SERVER_LOG_CHANNEL_ID,
+  MEMBER_VOICE_LOG_CHANNEL_ID,
   AUTOVOTE_ROLE_ID,
 } = require('../config');
 const { scrimData, bcData } = require('../state');
@@ -47,7 +48,7 @@ const byText = (found) => (found && found.executor ? ` — bởi <@${found.execu
 
 if (ACTIVITY_LOG_ENABLED && MEMBER_LOG_ENABLED) {
   // ---- Voice ----
-  if (MEMBER_LOG_VOICE) {
+  if (MEMBER_LOG_VOICE && !MEMBER_VOICE_LOG_CHANNEL_ID) {
     client.on(
       Events.VoiceStateUpdate,
       safe('voice thành viên', (oldState, newState) => {
@@ -137,12 +138,13 @@ if (ACTIVITY_LOG_ENABLED && MEMBER_LOG_ENABLED) {
   // ---- Kênh ----
   if (MEMBER_LOG_CHANNELS) {
     const here = (channel) => channel && channel.guildId && !(typeof channel.isThread === 'function' && channel.isThread());
-    client.on(Events.ChannelCreate, safe('tạo kênh', (channel) => here(channel) && log(`📁 Tạo kênh <#${channel.id}> (${esc(channel.name)})`)));
-    client.on(Events.ChannelDelete, safe('xoá kênh', (channel) => here(channel) && log(`📁 Xoá kênh **${esc(channel.name)}** (ID ${channel.id})`)));
+    const isVoice = (channel) => channel?.type === 2 || channel?.type === 13;
+    client.on(Events.ChannelCreate, safe('tạo kênh', (channel) => here(channel) && !(MEMBER_VOICE_LOG_CHANNEL_ID && isVoice(channel)) && log(`📁 Tạo kênh <#${channel.id}> (${esc(channel.name)})`)));
+    client.on(Events.ChannelDelete, safe('xoá kênh', (channel) => here(channel) && !(MEMBER_VOICE_LOG_CHANNEL_ID && isVoice(channel)) && log(`📁 Xoá kênh **${esc(channel.name)}** (ID ${channel.id})`)));
     client.on(
       Events.ChannelUpdate,
       safe('sửa kênh', (oldChannel, newChannel) => {
-        if (!here(newChannel)) return;
+        if (!here(newChannel) || (MEMBER_VOICE_LOG_CHANNEL_ID && isVoice(newChannel))) return;
         if (oldChannel.name !== newChannel.name) log(`📁 Đổi tên kênh <#${newChannel.id}>: ${esc(oldChannel.name)} → ${esc(newChannel.name)}`);
         if ((oldChannel.topic || '') !== (newChannel.topic || '')) {
           log(`📁 Đổi mô tả kênh <#${newChannel.id}>: "${esc(clip(oldChannel.topic || '(trống)', 150))}" → "${esc(clip(newChannel.topic || '(trống)', 150))}"`);
