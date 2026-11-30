@@ -25,6 +25,7 @@ const {
 const { logActivity, esc, quote, who, isLogChannel } = require('./index');
 const alerts = require('./memberAlerts');
 const store = require('../googleSheets/memberLogSheet');
+const { publish: logCard } = require('./memberLogCards');
 
 const snapshots = new Map(); // messageId -> { authorId, authorName, channelId, content, files, at }
 const TTL_MS = MEMBER_LOG_CACHE_HOURS * 60 * 60 * 1000;
@@ -191,7 +192,11 @@ if (active) {
       });
       if (!MEMBER_LOG_CREATE) return;
       const reply = message.reference && message.reference.messageId ? ` ↩️ trả lời tin ${message.reference.messageId}` : '';
-      log(`✉️ ${who(message.author)} gửi ở <#${message.channelId}>${reply}\n${block(message.content)}${fmtFiles(files)}\n-# tin ${message.id}`);
+      logCard({ type: 'create', userId: message.author.id, userName: message.author.username,
+        avatar: message.author.displayAvatarURL({ size: 64 }), channelId: message.channelId,
+        content: message.content, filesCount: files.length,
+        hasImages: [...message.attachments.values()].some(a => String(a.contentType || '').startsWith('image/')),
+        link });
     } catch (error) {
       console.error('[ActivityLog] Lỗi ghi tin mới:', error.message);
     }
@@ -234,7 +239,9 @@ if (active) {
       });
       const removed = filesRemoved.length ? `\n🗑️ gỡ file: ${esc(filesRemoved.join(' , '))}` : '';
       const beforeBlock = before === null ? '> (không có bản gốc — tin cũ trước khi bot chạy)' : block(before);
-      log(`✏️ ${who(current.author)} SỬA tin ở <#${current.channelId}>\n**Trước:**\n${beforeBlock}\n**Sau:**\n${block(after)}${removed}\n-# [🔗 Xem tin](${link})`);
+      logCard({ type: 'edit', userId: current.author.id, userName: current.author.username,
+        avatar: current.author.displayAvatarURL({ size: 64 }), channelId: current.channelId,
+        before, content: after, filesCount: afterFiles.length, link });
       if (textChanged) alerts.onEdit({ authorId: current.author.id, authorName: current.author.username, before, after, channelId: current.channelId, link });
     } catch (error) {
       console.error('[ActivityLog] Lỗi ghi sửa tin:', error.message);
@@ -295,7 +302,9 @@ if (active) {
       link,
     });
     const body = content === null ? '> (không còn nguyên văn — tin gửi trước khi bot chạy / quá hạn lưu)' : block(content);
-    log(`🗑️ XOÁ tin${bulk ? ' (xoá hàng loạt)' : ''} của ${authorText} ở <#${channelId}>${by}\n${body}${fmtFiles(files)}\n-# tin ${messageId}`);
+    logCard({ type: 'delete', userId: authorId, userName: authorName,
+      avatar: partialMessage?.author?.displayAvatarURL?.({ size: 64 }), channelId,
+      content, filesCount: files.length, deletedBy: bulk ? 'Xóa hàng loạt' : byName });
     if (selfDelete && content !== null) alerts.onSelfDelete({ authorId, authorName, content, channelId, messageId, link });
   }
 
