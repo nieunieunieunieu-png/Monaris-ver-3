@@ -128,13 +128,34 @@ async function save(user, name, className) {
       user.username,
       name,
       className,
-      '',
-      '',
-      '',
-      'Có',
+      found.values?.[4] || '',
+      found.values?.[5] || '',
+      found.values?.[6] || '',
+      found.values?.[7] || 'Có',
       new Date().toISOString(),
     ]],
   });
+}
+
+// Đổi riêng môn phái, không bắt nhập lại tên nhân vật và không xóa thông tin khác.
+async function changeClass(user, className) {
+  const found = await find(user.id);
+  if (!found.row || !safe(found.values?.[2])) return null;
+  const previous = found.values;
+  await request('PUT', `A${found.row}:I${found.row}`, {
+    values: [[
+      user.id,
+      user.username,
+      previous[2],
+      className,
+      previous[4] || '',
+      previous[5] || '',
+      previous[6] || '',
+      previous[7] || 'Có',
+      new Date().toISOString(),
+    ]],
+  });
+  return { name: previous[2], previousClass: previous[3] || '' };
 }
 
 
@@ -159,8 +180,9 @@ function panel(guild) {
       '',
       ...lines,
       '',
-      '📝 Sau khi chọn, Monaris sẽ gửi nút đăng ký.',
-      '🎮 Bạn chỉ cần nhập **tên nhân vật Ingame**.',
+      '📝 Sau khi chọn, Monaris sẽ gửi nút đăng ký hoặc đổi môn phái.',
+      '🎮 Đăng ký mới: nhập **tên nhân vật Ingame**.',
+      '🔄 Đã đăng ký: đổi môn phái mà không cần nhập lại tên.',
       '✨ Monaris sẽ tự động cấp role môn phái.',
       '',
       'Dùng `/nhanvat` để xem hồ sơ.',
@@ -178,8 +200,14 @@ function button(guildId, userId, index) {
       .setCustomId(
         `${PREFIX}open:${guildId}:${userId}:${index}`
       )
-      .setLabel(`Đăng ký Ingame - ${CLASSES[index][0]}`)
-      .setStyle(ButtonStyle.Primary)
+      .setLabel(`Đăng ký / đổi tên - ${CLASSES[index][0]}`)
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId(
+        `${PREFIX}change:${guildId}:${userId}:${index}`
+      )
+      .setLabel('Đổi môn phái (giữ tên)')
+      .setStyle(ButtonStyle.Secondary)
   );
 }
 
@@ -336,7 +364,7 @@ client.on(Events.MessageReactionAdd, async (reaction, user) => {
 
     const content =
       `⚔️ Bạn đã chọn **${CLASSES[index][0]}**.\n` +
-      'Bấm nút bên dưới để nhập tên nhân vật Ingame.';
+      'Bấm **Đăng ký / đổi tên** để nhập Ingame, hoặc **Đổi môn phái** nếu đã có hồ sơ.';
 
     try {
       await user.send({
@@ -492,7 +520,7 @@ for (const emoji of i.guild.emojis.cache.values()) {
         `🎮 Ingame: **${display(profile.values[2])}**`,
         `⚔️ Môn phái: **${display(profile.values[3])}**`,
         '',
-        'Để cập nhật, hãy chọn lại môn phái ở bảng.',
+        'Để đổi môn phái mà giữ tên Ingame, hãy chọn emoji ở bảng rồi bấm **Đổi môn phái**.',
       ].join('\n'));
     }
 
@@ -545,7 +573,7 @@ for (const emoji of i.guild.emojis.cache.values()) {
       const index = Number(rawIndex);
 
       if (
-        !['open', 'submit'].includes(action) ||
+        !['open', 'submit', 'change'].includes(action) ||
         !/^\d+$/.test(guildId || '') ||
         !/^\d+$/.test(userId || '') ||
         !Number.isInteger(index) ||
@@ -562,6 +590,40 @@ for (const emoji of i.guild.emojis.cache.values()) {
           content: 'Nút này chỉ dành cho người đã thả emoji.',
           ...(i.inGuild() ? EPH : {}),
         });
+      }
+
+      // Người đã có hồ sơ có thể đổi class mà không nhập lại tên Ingame.
+      if (action === 'change' && i.isButton()) {
+        await i.deferReply(i.inGuild() ? EPH : {});
+        const selectedClass = CLASSES[index][0];
+        const current = await find(i.user.id);
+        if (!current.row || !safe(current.values?.[2])) {
+          return i.editReply('Bạn chưa có hồ sơ nhân vật. Hãy dùng nút **Đăng ký / đổi tên** để nhập tên Ingame trước.');
+        }
+        if (current.values[3] === selectedClass) {
+          return i.editReply(`Bạn đang sử dụng môn phái **${selectedClass}** rồi.`);
+        }
+
+        const guild = await client.guilds.fetch(guildId);
+        const member = await guild.members.fetch(i.user.id);
+        const changed = await changeClass(i.user, selectedClass);
+        if (!changed) {
+          return i.editReply('Không tìm thấy hồ sơ. Vui lòng đăng ký lại.');
+        }
+
+        let roleStatus;
+        try {
+          roleStatus = await syncRole(member, selectedClass);
+        } catch (error) {
+          roleStatus = 'Đã lưu môn phái nhưng cập nhật role thất bại: ' + error.message;
+        }
+
+        return i.editReply([
+          '✅ **Đổi môn phái thành công!**',
+          `🎮 Ingame: **${display(changed.name)}** (giữ nguyên)`,
+          `⚔️ Môn phái: **${display(changed.previousClass)} → ${selectedClass}**`,
+          `🎭 ${roleStatus}`,
+        ].join('\n'));
       }
 
       // Bấm nút -> mở form
