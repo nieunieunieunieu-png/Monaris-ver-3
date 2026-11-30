@@ -40,7 +40,7 @@ const num = (v, def, min = 0) => (Number.isFinite(Number(v)) && String(v || '').
 const ids = (raw) => new Set(String(raw || '').split(/[,\s]+/).map((x) => x.trim()).filter(Boolean));
 
 const MEMBER_LOG_ENABLED = bool(process.env.MEMBER_LOG_ENABLED, true);
-const MEMBER_LOG_CREATE = bool(process.env.MEMBER_LOG_CREATE, false);
+const MEMBER_LOG_CREATE = bool(process.env.MEMBER_LOG_CREATE, true);
 const MEMBER_LOG_VOICE = bool(process.env.MEMBER_LOG_VOICE, true);
 const MEMBER_LOG_REACTIONS = bool(process.env.MEMBER_LOG_REACTIONS, true);
 const MEMBER_LOG_MEMBERS = bool(process.env.MEMBER_LOG_MEMBERS, true);
@@ -50,9 +50,9 @@ const MEMBER_LOG_CACHE_HOURS = num(process.env.MEMBER_LOG_CACHE_HOURS, 48, 1);
 const MEMBER_LOG_MAX_CHARS = Math.min(3000, num(process.env.MEMBER_LOG_MAX_CHARS, 1500, 100));
 const MEMBER_LOG_IGNORE_CHANNEL_IDS = ids(process.env.MEMBER_LOG_IGNORE_CHANNEL_IDS);
 
-const MEMBER_LOG_CHANNEL_ID = process.env.MEMBER_LOG_CHANNEL_ID || ACTIVITY_LOG_CHANNEL_ID;
-const MEMBER_SERVER_LOG_CHANNEL_ID = process.env.MEMBER_SERVER_LOG_CHANNEL_ID || MEMBER_LOG_CHANNEL_ID;
-const MEMBER_ALERT_CHANNEL_ID = process.env.MEMBER_ALERT_CHANNEL_ID || MEMBER_LOG_CHANNEL_ID;
+const MEMBER_LOG_CHANNEL_ID = process.env.MEMBER_LOG_CHANNEL_ID || '1576873562231275691';
+const MEMBER_SERVER_LOG_CHANNEL_ID = process.env.MEMBER_SERVER_LOG_CHANNEL_ID || ACTIVITY_LOG_CHANNEL_ID || MEMBER_LOG_CHANNEL_ID;
+const MEMBER_ALERT_CHANNEL_ID = process.env.MEMBER_ALERT_CHANNEL_ID || ACTIVITY_LOG_CHANNEL_ID || MEMBER_LOG_CHANNEL_ID;
 const MEMBER_ALERT_PING_ROLE_ID = process.env.MEMBER_ALERT_PING_ROLE_ID || '';
 const MEMBER_ALERT_ENABLED = bool(process.env.MEMBER_ALERT_ENABLED, true);
 const MEMBER_ALERT_MIN_CHARS = num(process.env.MEMBER_ALERT_MIN_CHARS, 80, 1);
