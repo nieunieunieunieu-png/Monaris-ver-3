@@ -43,8 +43,7 @@ const COMMANDS = [
     .addStringOption(option => option
       .setName('link')
       .setDescription('Link tin nhắn bảng chọn môn phái hiện tại')
-      .setRequired(true))
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
+      .setRequired(true)),
 
   new SlashCommandBuilder()
     .setName('nhanvat')
