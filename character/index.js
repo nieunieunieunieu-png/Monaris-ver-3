@@ -3,7 +3,7 @@
 
 const {
   Events, SlashCommandBuilder, PermissionFlagsBits,
-  ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder,
   ModalBuilder, TextInputBuilder, TextInputStyle,
   EmbedBuilder, MessageFlags,
 } = require('discord.js');
@@ -35,6 +35,15 @@ const COMMANDS = [
   new SlashCommandBuilder()
     .setName('bang-nhanvat')
     .setDescription('Đăng bảng chọn môn phái bằng emoji')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
+
+  new SlashCommandBuilder()
+    .setName('capnhat-bang-nhanvat')
+    .setDescription('Cập nhật tin nhắn bảng môn phái cũ, giữ nguyên reaction')
+    .addStringOption(option => option
+      .setName('link')
+      .setDescription('Link tin nhắn bảng chọn môn phái hiện tại')
+      .setRequired(true))
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 
   new SlashCommandBuilder()
@@ -190,6 +199,30 @@ function panel(guild) {
     ].join('\n'))
     .setFooter({ text: MARKER })
     .setColor(0x9a76df);
+}
+
+function panelComponents() {
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`${PREFIX}choose`)
+        .setLabel('Đổi môn phái / cập nhật hồ sơ')
+        .setEmoji('🔄')
+        .setStyle(ButtonStyle.Primary)
+    )
+  ];
+}
+
+function classSelect() {
+  return new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(`${PREFIX}select`)
+      .setPlaceholder('Chọn môn phái mới')
+      .addOptions(CLASSES.map(([name], index) => ({
+        label: name,
+        value: String(index)
+      })))
+  );
 }
 
 
@@ -400,11 +433,11 @@ client.on(Events.MessageReactionAdd, async (reaction, user) => {
 client.on(Events.InteractionCreate, async i => {
   const isCommand =
     i.isChatInputCommand() &&
-    ['bang-nhanvat', 'nhanvat', 'xoa-nhanvat']
+    ['bang-nhanvat', 'capnhat-bang-nhanvat', 'nhanvat', 'xoa-nhanvat']
       .includes(i.commandName);
 
   const isComponent =
-    (i.isButton() || i.isModalSubmit()) &&
+    (i.isButton() || i.isStringSelectMenu() || i.isModalSubmit()) &&
     i.customId.startsWith(PREFIX);
 
   if (!isCommand && !isComponent) return;
@@ -412,6 +445,31 @@ client.on(Events.InteractionCreate, async i => {
   try {
     if (isCommand && !i.inGuild()) {
       return i.reply('Lệnh này chỉ dùng trong server.');
+    }
+
+    // Cập nhật tin cũ: edit trực tiếp, giữ nguyên toàn bộ reaction và hồ sơ.
+    if (i.isChatInputCommand() && i.commandName === 'capnhat-bang-nhanvat') {
+      const authorized = i.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ||
+        (process.env.ADMIN_USER_ID && i.user.id === process.env.ADMIN_USER_ID);
+      if (!authorized) return i.reply({ content: 'Bạn không có quyền cập nhật bảng.', ...EPH });
+
+      const link = i.options.getString('link', true).trim();
+      const match = /^https?:\/\/(?:canary\.|ptb\.)?(?:discord\.com|discordapp\.com)\/channels\/(\d+)\/(\d+)\/(\d+)(?:[/?#].*)?$/i.exec(link);
+      if (!match || match[1] !== i.guildId) {
+        return i.reply({ content: 'Link không hợp lệ hoặc không thuộc server này.', ...EPH });
+      }
+
+      await i.deferReply(EPH);
+      const channel = await i.guild.channels.fetch(match[2]);
+      if (!channel?.messages?.fetch) return i.editReply('Không đọc được kênh chứa bảng.');
+      const existing = await channel.messages.fetch(match[3]);
+      if (existing.author.id !== client.user.id ||
+          !existing.embeds.some(e => e.footer?.text === MARKER)) {
+        return i.editReply('Tin nhắn không phải bảng chọn môn phái của Monaris.');
+      }
+      await i.guild.emojis.fetch();
+      await existing.edit({ embeds: [panel(i.guild)], components: panelComponents() });
+      return i.editReply('✅ Đã cập nhật đúng tin nhắn cũ. Reaction và hồ sơ người chơi được giữ nguyên.');
     }
 
     // Đăng bảng emoji
@@ -452,6 +510,7 @@ for (const emoji of i.guild.emojis.cache.values()) {
 
       const msg = await i.channel.send({
         embeds: [panel(i.guild)],
+        components: panelComponents(),
       });
 
       let success = 0;
@@ -561,6 +620,49 @@ for (const emoji of i.guild.emojis.cache.values()) {
       }
 
       return i.editReply('Đã xóa hồ sơ.' + status);
+    }
+
+    // Nút trên bảng cũ: chọn trực tiếp môn phái, không cần react lại.
+    if (isComponent && i.customId === `${PREFIX}choose` && i.isButton()) {
+      return i.reply({
+        content: '⚔️ Chọn môn phái để cập nhật. Tên nhân vật Ingame hiện có sẽ được giữ nguyên.',
+        components: [classSelect()],
+        ...EPH,
+      });
+    }
+
+    if (isComponent && i.customId === `${PREFIX}select` && i.isStringSelectMenu()) {
+      await i.deferReply(EPH);
+      const index = Number(i.values[0]);
+      if (!Number.isInteger(index) || !CLASSES[index]) {
+        return i.editReply('Môn phái không hợp lệ.');
+      }
+      const targetClass = CLASSES[index][0];
+      const current = await find(i.user.id);
+      if (!current.row || !safe(current.values?.[2])) {
+        return i.editReply('Bạn chưa đăng ký nhân vật. Hãy thả emoji môn phái tại bảng để đăng ký Ingame lần đầu.');
+      }
+      if (current.values[3] === targetClass) {
+        return i.editReply(`Bạn đã đăng ký môn phái **${targetClass}** rồi.`);
+      }
+
+      const member = await i.guild.members.fetch(i.user.id);
+      const result = await changeClass(i.user, targetClass);
+      let roleStatus;
+      try {
+        roleStatus = await syncRole(member, targetClass);
+      } catch (error) {
+        roleStatus = 'Không thể đồng bộ role: ' + error.message;
+      }
+      return i.editReply({
+        content: [
+          '✅ **Đổi môn phái thành công!**',
+          `🎮 Ingame: **${display(result.name)}** (giữ nguyên)`,
+          `⚔️ Môn phái: **${display(result.previousClass)} → ${targetClass}**`,
+          `🎭 ${roleStatus}`,
+        ].join('\n'),
+        components: [],
+      });
     }
 
     // Xử lý nút và form
