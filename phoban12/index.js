@@ -46,7 +46,8 @@ const CLASSES = [
   'Thần Tương',
   'Cửu Linh',
   'Toái Mộng',
-  'Long Ngâm'
+  'Long Ngâm',
+  'Huyền Cơ'
 ];
 
 const PHOBAN12_SLASH_COMMANDS = [
@@ -321,6 +322,11 @@ function voteButtons(voteId) {
         .setCustomId(`${PREFIX}swap:${voteId}`)
         .setLabel('Swap Team')
         .setEmoji('🔄')
+        .setStyle(ButtonStyle.Secondary),
+
+      new ButtonBuilder()
+        .setCustomId(`${PREFIX}class:${voteId}`)
+        .setLabel('Đổi môn phái')
         .setStyle(ButtonStyle.Secondary)
     ),
     new ActionRowBuilder().addComponents(
@@ -639,6 +645,33 @@ async function changeRegistration(
       entry => entry.userId === userId
     );
 
+    // Đổi môn phái trong chính bảng vote, giữ nguyên team và trạng thái.
+    // Không ghi đè hồ sơ nhân vật mặc định ở Character_Profiles.
+    if (status === 'CLASS') {
+      if (!existing || !active(existing)) {
+        return { message: '❌ Bạn cần báo danh trước khi đổi môn phái.' };
+      }
+      if (!selectedClass) {
+        return { needClass: true, status: 'CLASS' };
+      }
+      if (!CLASSES.includes(selectedClass)) {
+        return { message: '❌ Môn phái không hợp lệ.' };
+      }
+      if (existing.className === selectedClass) {
+        return { message: `Bạn đã đăng ký môn phái **${selectedClass}** rồi.` };
+      }
+
+      const oldClass = existing.className;
+      existing.className = selectedClass;
+      existing.updatedAt = new Date().toISOString();
+      await updateEntry(api, existing);
+      await updatePanel(vote, entries);
+      return {
+        message: `✅ Đã đổi môn phái **${oldClass || 'Chưa rõ'} → ${selectedClass}**.\n` +
+          `Team ${existing.team} và trạng thái báo danh được giữ nguyên.`
+      };
+    }
+
     // =====================================
     // 1. SWAP TEAM
     // =====================================
@@ -890,7 +923,7 @@ async function handleRegistration(interaction) {
     status = parts[3];
     selectedClass = interaction.values?.[0];
 
-    if (!['ON', 'LATE'].includes(status)) {
+    if (!['ON', 'LATE', 'CLASS'].includes(status)) {
       return interaction.editReply(
         '❌ Trạng thái không hợp lệ.'
       );
@@ -901,6 +934,7 @@ async function handleRegistration(interaction) {
       operation === 'late' ? 'LATE' :
       operation === 'swap' ? 'SWAP' :
       operation === 'off' ? 'OFF' :
+      operation === 'class' ? 'CLASS' :
       null;
   }
 
@@ -920,8 +954,10 @@ async function handleRegistration(interaction) {
   if (result.needClass) {
     return interaction.editReply({
       content:
-        '⚔️ Bạn chưa có môn phái trong hồ sơ nhân vật.\n' +
-        'Hãy chọn môn phái để Monaris xếp đội:',
+        result.status === 'CLASS'
+          ? '⚔️ Chọn môn phái mới cho lượt báo danh này (giữ nguyên Team):'
+          : '⚔️ Bạn chưa có môn phái trong hồ sơ nhân vật.\n' +
+            'Hãy chọn môn phái để Monaris xếp đội:',
       components: classPicker(
         voteId,
         result.status
@@ -1086,6 +1122,7 @@ client.on(
         'off',
         'late',
         'swap',
+        'class',
         'pick'
       ].includes(
         interaction.customId.split(':')[1]
