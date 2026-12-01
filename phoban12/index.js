@@ -322,13 +322,6 @@ function voteButtons(voteId, closed = false) {
         .setCustomId(`${PREFIX}late:${voteId}`)
         .setLabel('Onl muộn')
         .setStyle(ButtonStyle.Primary)
-        .setDisabled(closed),
-
-      new ButtonBuilder()
-        .setCustomId(`${PREFIX}swap:${voteId}`)
-        .setLabel('Swap Team')
-        .setEmoji('🔄')
-        .setStyle(ButtonStyle.Secondary)
         .setDisabled(closed)
     ),
     new ActionRowBuilder().addComponents(
@@ -1059,6 +1052,10 @@ async function handleRegistration(interaction) {
     return interaction.editReply(
       '❌ Thao tác không hợp lệ.'
     );
+  }
+  // Không cho người chơi tự đổi Team/vị trí, kể cả nút Swap trên bảng cũ.
+  if (status === 'SWAP' && !canManage(interaction)) {
+    return interaction.editReply('❌ Chỉ chủ bot được chỉnh đội hình.');
   }
 
   const result = await changeRegistration(
