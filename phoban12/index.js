@@ -20,6 +20,7 @@ const { google } = require('../googleSheets/googleClient');
 const { getGoogleAuthClient } = require('../googleSheets/auth');
 const client = require('../client');
 const { isBong } = require('../utils/bongPermission');
+const { parseRaidTime, CLOSE_EARLY_MS, REMIND_EARLY_MS } = require('./scheduleTime');
 
 // ==========================================
 // CAU HINH
@@ -168,16 +169,19 @@ function entryValues(entry) {
 async function findVote(api, voteId) {
   const rows = await readRows(
     api,
-    "'Phoban12_Votes'!A2:I2000"
+    "'Phoban12_Votes'!A2:J2000"
   );
 
-  const row = rows.find(
+  const rowIndex = rows.findIndex(
     r => String(r[0] || '') === String(voteId)
   );
 
-  if (!row) return null;
+  if (rowIndex < 0) return null;
+  const row = rows[rowIndex];
 
   return {
+    rowNumber: rowIndex + 2,
+    reminderSentAt: String(row[9] || ''),
     id: String(row[0] || ''),
     guildId: String(row[1] || ''),
     channelId: String(row[2] || ''),
@@ -299,29 +303,33 @@ function formatTeam(entries, team) {
 // BUTTON VOTE
 // ==========================================
 
-function voteButtons(voteId) {
+function voteButtons(voteId, closed = false) {
   return [
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`${PREFIX}on:${voteId}`)
         .setLabel('Điểm danh')
-        .setStyle(ButtonStyle.Success),
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(closed),
 
       new ButtonBuilder()
         .setCustomId(`${PREFIX}off:${voteId}`)
         .setLabel('Off')
-        .setStyle(ButtonStyle.Danger),
+        .setStyle(ButtonStyle.Danger)
+        .setDisabled(closed),
 
       new ButtonBuilder()
         .setCustomId(`${PREFIX}late:${voteId}`)
         .setLabel('Onl muộn')
-        .setStyle(ButtonStyle.Primary),
+        .setStyle(ButtonStyle.Primary)
+        .setDisabled(closed),
 
       new ButtonBuilder()
         .setCustomId(`${PREFIX}swap:${voteId}`)
         .setLabel('Swap Team')
         .setEmoji('🔄')
         .setStyle(ButtonStyle.Secondary)
+        .setDisabled(closed)
     ),
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -362,7 +370,8 @@ function renderVote(vote, entries) {
       `👑 **Người tạo:** <@${vote.creatorId}>\n\n` +
       `📋 **Tổng báo danh:** ` +
       `**${team1.length + team2.length}/12**\n` +
-      `🕒 **Onl muộn:** ${lateCount}`
+      `🕒 **Onl muộn:** ${lateCount}\n` +
+      (vote.status === 'OPEN' ? '🟢 **Đang mở báo danh**' : '🔒 **Đã đóng báo danh — chốt đội hình**')
     )
     .addFields(
       {
@@ -392,7 +401,7 @@ function renderVote(vote, entries) {
 
   return {
     embeds: [embed],
-    components: voteButtons(vote.id),
+    components: voteButtons(vote.id, vote.status !== 'OPEN'),
     allowedMentions: {
       parse: []
     }
@@ -428,7 +437,7 @@ function createVoteModal() {
   const timeInput = new TextInputBuilder()
     .setCustomId('time')
     .setLabel('Thời gian')
-    .setPlaceholder('Ví dụ: 20:30 ngày 13/11')
+    .setPlaceholder('Ví dụ: 20:00 ngày 01/12/2026')
     .setStyle(TextInputStyle.Short)
     .setMaxLength(100)
     .setRequired(true);
@@ -478,6 +487,20 @@ async function handleCreateModal(interaction) {
     return interaction.reply({
       content:
         'Vui lòng nhập tên phó bản và thời gian.',
+      ...EPHEMERAL
+    });
+  }
+
+  if (!/\b\d{1,2}\/\d{1,2}(?:\/\d{4})?\b/.test(time)) {
+    return interaction.reply({
+      content: '❌ Vui lòng nhập ngày và giờ, ví dụ: 20:00 ngày 01/12/2026.',
+      ...EPHEMERAL
+    });
+  }
+  const startAt = parseRaidTime(time, new Date().toISOString());
+  if (!startAt || startAt <= Date.now() + CLOSE_EARLY_MS) {
+    return interaction.reply({
+      content: '❌ Thời gian không hợp lệ hoặc đã qua hạn đóng báo danh (trước 30 phút).',
       ...EPHEMERAL
     });
   }
@@ -950,7 +973,7 @@ async function handleManagePanel(interaction) {
   const voteId = interaction.customId.split(':')[2];
   const api = await getApi();
   const vote = await findVote(api, voteId);
-  if (!vote || vote.status !== 'OPEN' || vote.guildId !== interaction.guildId ||
+  if (!vote || !['OPEN', 'CLOSED'].includes(vote.status) || vote.guildId !== interaction.guildId ||
       vote.channelId !== interaction.channelId || vote.messageId !== interaction.message?.id) {
     return interaction.editReply('❌ Bảng vote không tồn tại, đã đóng hoặc không đúng kênh.');
   }
@@ -989,7 +1012,7 @@ async function handleManageTarget(interaction) {
   await interaction.deferUpdate();
   const api = await getApi();
   const vote = await findVote(api, voteId);
-  if (!vote || vote.status !== 'OPEN' || vote.guildId !== interaction.guildId) {
+  if (!vote || !['OPEN', 'CLOSED'].includes(vote.status) || vote.guildId !== interaction.guildId) {
     return interaction.editReply({ content: '❌ Vote đã đóng hoặc không tồn tại.', components: [] });
   }
   const member = (await loadEntries(api, voteId)).find(e => e.userId === userId && active(e));
@@ -1012,7 +1035,7 @@ async function manageMember(voteId, userId, action, interaction) {
   return withVoteLock(voteId, async () => {
     const api = await getApi();
     const vote = await findVote(api, voteId);
-    if (!vote || vote.status !== 'OPEN' || vote.guildId !== interaction.guildId) {
+    if (!vote || !['OPEN', 'CLOSED'].includes(vote.status) || vote.guildId !== interaction.guildId) {
       return '❌ Bảng vote không tồn tại hoặc đã đóng.';
     }
 
