@@ -716,7 +716,7 @@ async function checkRaidSchedule() {
       if (start === null) continue;
       // Do not send late reminders for old events. Schedule remains
       // valid for the 30-minute window before each raid.
-      if (now < start - CLOSE_EARLY_MS || now >= start) continue;
+      if (now < start - CLOSE_EARLY_MS || now > start + 48 * 60 * 60 * 1000) continue;
       if (row[7] === 'CLOSED' && row[9]) continue;
       try {
         await closeAndRemind(api, String(row[0]), start, now);
@@ -761,10 +761,11 @@ async function changeRegistration(
     const api = await getApi();
     const vote = await findVote(api, voteId);
 
-    if (!vote || vote.status !== 'OPEN') {
+    if (!vote || vote.status !== 'OPEN' ||
+        (parseRaidTime(vote.time, vote.createdAt) !== null &&
+         Date.now() >= parseRaidTime(vote.time, vote.createdAt) - CLOSE_EARLY_MS)) {
       return {
-        message:
-          '❌ Bảng vote không tồn tại hoặc đã đóng.'
+        message: '🔒 Đã hết hạn báo danh hoặc bảng vote đã đóng.'
       };
     }
 
