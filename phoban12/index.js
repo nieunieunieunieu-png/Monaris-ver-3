@@ -336,7 +336,12 @@ function voteButtons(voteId, closed = false) {
         .setCustomId(`${PREFIX}manage:${voteId}`)
         .setLabel('Quản lý Team')
         .setEmoji('⚙️')
-        .setStyle(ButtonStyle.Secondary)
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId(`${PREFIX}position:${voteId}`)
+        .setLabel('Chỉnh vị trí')
+        .setEmoji('↕️')
+        .setStyle(ButtonStyle.Primary)
     )
   ];
 }
@@ -418,7 +423,9 @@ function canCreate(interaction) {
 }
 
 function canManage(interaction) {
-  return canCreate(interaction);
+  // Chỉ tài khoản ADMIN_USER_ID, không cấp quyền này theo role.
+  const ownerId = String(process.env.ADMIN_USER_ID || '').trim();
+  return Boolean(ownerId && interaction.user?.id === ownerId);
 }
 
 // ==========================================
@@ -1087,7 +1094,7 @@ async function handleRegistration(interaction) {
 // Management is ephemeral: no player can click another person's controls.
 async function handleManagePanel(interaction) {
   if (!canManage(interaction)) {
-    return interaction.reply({ content: '❌ Chỉ chủ bot hoặc role Bông có quyền quản lý team.', ...EPHEMERAL });
+    return interaction.reply({ content: '❌ Chỉ chủ bot được quyền quản lý đội hình.', ...EPHEMERAL });
   }
 
   await interaction.deferReply(EPHEMERAL);
@@ -1139,9 +1146,19 @@ async function handleManageTarget(interaction) {
   const member = (await loadEntries(api, voteId)).find(e => e.userId === userId && active(e));
   if (!member) return interaction.editReply({ content: '❌ Thành viên đã rời danh sách.', components: [] });
 
+  const slots = ['1', '2'].flatMap(team => Array.from({ length: 6 }, (_, i) => ({
+    label: `Team ${team} — vị trí ${i + 1}`,
+    value: `${team}:${i + 1}`
+  })));
   return interaction.editReply({
-    content: `⚙️ Quản lý <@${userId}> — hiện tại Team ${member.team}. Chọn thao tác:`,
+    content: `⚙️ Quản lý <@${userId}> — hiện tại Team ${member.team}. Chọn vị trí hoặc thao tác:`,
     components: [
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(`${PREFIX}slot:${voteId}:${userId}`)
+          .setPlaceholder('Xếp người chơi vào vị trí 1–6 của Team 1 / Team 2')
+          .addOptions(slots)
+      ),
       new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId(`${PREFIX}admin:${voteId}:${userId}:1`).setLabel('Chuyển Team 1').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId(`${PREFIX}admin:${voteId}:${userId}:2`).setLabel('Chuyển Team 2').setStyle(ButtonStyle.Primary),
@@ -1187,6 +1204,79 @@ async function manageMember(voteId, userId, action, interaction) {
   });
 }
 
+async function moveMemberToSlot(voteId, userId, destination, interaction) {
+  return withVoteLock(voteId, async () => {
+    const [targetTeam, rawPosition] = String(destination).split(':');
+    const position = Number(rawPosition);
+    if (!['1', '2'].includes(targetTeam) || !Number.isInteger(position) ||
+        position < 1 || position > 6) return '❌ Vị trí không hợp lệ.';
+
+    const api = await getApi();
+    const vote = await findVote(api, voteId);
+    if (!vote || !['OPEN', 'CLOSED'].includes(vote.status) ||
+        vote.guildId !== interaction.guildId) return '❌ Không tìm thấy bảng vote.';
+
+    const entries = await loadEntries(api, voteId);
+    const member = entries.find(e => e.userId === userId && active(e));
+    if (!member) return '❌ Thành viên không còn trong đội hình.';
+
+    const origin = member.team;
+    const groups = {
+      '1': teamMembers(entries, '1').filter(e => e.userId !== userId),
+      '2': teamMembers(entries, '2').filter(e => e.userId !== userId)
+    };
+    if (origin !== targetTeam && groups[targetTeam].length >= 6) {
+      return `❌ Team ${targetTeam} đã đủ 6 người. Không thể xếp thêm.`;
+    }
+
+    // Chèn vào vị trí yêu cầu; người còn lại dịch xuống, không bị mất suất.
+    groups[targetTeam].splice(Math.min(position - 1, groups[targetTeam].length), 0, member);
+    const changed = [];
+    const sequenceBase = Date.now();
+    for (const team of ['1', '2']) {
+      groups[team].forEach((entry, index) => {
+        const nextSequence = sequenceBase + (team === '2' ? 100 : 0) + index;
+        if (entry.team !== team || entry.sequence !== nextSequence) {
+          entry.team = team;
+          entry.sequence = nextSequence;
+          entry.updatedAt = new Date().toISOString();
+          changed.push(entry);
+        }
+      });
+    }
+    if (changed.length) {
+      await api.spreadsheets.values.batchUpdate({
+        spreadsheetId: SHEET_ID,
+        requestBody: {
+          valueInputOption: 'RAW',
+          data: changed.map(entry => ({
+            range: `'Phoban12_Entries'!A${entry.rowNumber}:I${entry.rowNumber}`,
+            values: [entryValues(entry)]
+          }))
+        }
+      });
+      await updatePanel(vote, entries);
+    }
+    console.log('[Phoban12] Owner repositioned member', {
+      voteId, actorId: interaction.user.id, userId, targetTeam, position
+    });
+    return `✅ Đã xếp <@${userId}> vào Team ${targetTeam}, vị trí ${Math.min(position, groups[targetTeam].length)}.`;
+  });
+}
+
+async function handleManageSlot(interaction) {
+  if (!canManage(interaction)) {
+    return interaction.reply({ content: '❌ Chỉ chủ bot được xếp vị trí.', ...EPHEMERAL });
+  }
+  const [, , voteId, userId] = interaction.customId.split(':');
+  if (!/^\\d{17,20}$/.test(userId || '')) {
+    return interaction.reply({ content: '❌ Người chơi không hợp lệ.', ...EPHEMERAL });
+  }
+  await interaction.deferUpdate();
+  const message = await moveMemberToSlot(voteId, userId, interaction.values?.[0], interaction);
+  return interaction.editReply({ content: message, components: [], allowedMentions: { parse: [] } });
+}
+
 async function handleManageAction(interaction) {
   if (!canManage(interaction)) {
     return interaction.reply({ content: '❌ Bạn không có quyền quản lý team.', ...EPHEMERAL });
@@ -1215,7 +1305,10 @@ client.on(
       interaction.isModalSubmit() &&
       interaction.customId === `${PREFIX}create`;
 
-    const isManagePanel = interaction.isButton() && interaction.customId?.startsWith(`${PREFIX}manage:`);
+    const isManagePanel = interaction.isButton() &&
+      (interaction.customId?.startsWith(`${PREFIX}manage:`) ||
+       interaction.customId?.startsWith(`${PREFIX}position:`));
+    const isManageSlot = interaction.isStringSelectMenu() && interaction.customId?.startsWith(`${PREFIX}slot:`);
     const isManageTarget = interaction.isStringSelectMenu() && interaction.customId?.startsWith(`${PREFIX}target:`);
     const isManageAction = interaction.isButton() && interaction.customId?.startsWith(`${PREFIX}admin:`);
 
@@ -1241,13 +1334,14 @@ client.on(
       !isRegistration &&
       !isManagePanel &&
       !isManageTarget &&
+      !isManageSlot &&
       !isManageAction
     ) {
       return;
     }
 
     const phase = isSlash ? 'open-modal' : isCreateModal ? 'create-vote' :
-      (isManagePanel || isManageTarget || isManageAction) ? 'manage-team' : 'register';
+      (isManagePanel || isManageTarget || isManageSlot || isManageAction) ? 'manage-team' : 'register';
     try {
       if (isSlash) {
         await handleSlashCommand(interaction);
@@ -1257,6 +1351,8 @@ client.on(
         await handleManagePanel(interaction);
       } else if (isManageTarget) {
         await handleManageTarget(interaction);
+      } else if (isManageSlot) {
+        await handleManageSlot(interaction);
       } else if (isManageAction) {
         await handleManageAction(interaction);
       } else {
