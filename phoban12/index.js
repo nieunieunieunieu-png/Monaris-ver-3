@@ -362,11 +362,11 @@ function renderVote(vote, entries) {
   const embed = new EmbedBuilder()
     .setColor(0x6387bc)
     .setTitle(
-      `🏯 ${vote.dungeonName}`.slice(0, 256)
+      `⏰ ${vote.time}`.slice(0, 256)
     )
     .setDescription(
+      `🏯 **${vote.dungeonName}**\n` +
       '**BÁO DANH PHÓ BẢN 12 NGƯỜI**\n\n' +
-      `⏰ **Thời gian:** ${vote.time}\n` +
       `👑 **Người tạo:** <@${vote.creatorId}>\n\n` +
       `📋 **Tổng báo danh:** ` +
       `**${team1.length + team2.length}/12**\n` +
