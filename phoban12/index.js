@@ -628,6 +628,126 @@ async function updatePanel(vote, entries) {
 }
 
 // ==========================================
+// LICH DONG BAO DANH & NHAC @raid
+// ==========================================
+
+const SCHEDULER_INTERVAL_MS = 30 * 1000;
+let schedulerBusy = false;
+let lastScheduleError = 0;
+
+async function updateVoteStatus(api, vote, status) {
+  await api.spreadsheets.values.update({
+    spreadsheetId: SHEET_ID,
+    range: `'Phoban12_Votes'!H${vote.rowNumber}`,
+    valueInputOption: 'RAW',
+    requestBody: { values: [[status]] }
+  });
+  vote.status = status;
+}
+
+async function markReminderSent(api, vote) {
+  await api.spreadsheets.values.update({
+    spreadsheetId: SHEET_ID,
+    range: `'Phoban12_Votes'!J${vote.rowNumber}`,
+    valueInputOption: 'RAW',
+    requestBody: { values: [[new Date().toISOString()]] }
+  });
+}
+
+async function raidRoleId(guild) {
+  const configured = String(process.env.PHOBAN12_RAID_ROLE_ID || '').trim();
+  if (configured) {
+    const role = await guild.roles.fetch(configured).catch(() => null);
+    return role?.id || null;
+  }
+  await guild.roles.fetch();
+  const role = guild.roles.cache.find(r => r.name.trim().replace(/^@/, '').toLowerCase() === 'raid');
+  return role?.id || null;
+}
+
+async function closeAndRemind(api, voteId, start, now) {
+  await withVoteLock(voteId, async () => {
+    // Re-read state inside lock: manual updates and previous scheduler ticks
+    // must not overwrite each other.
+    const vote = await findVote(api, voteId);
+    if (!vote || !['OPEN', 'CLOSED'].includes(vote.status)) return;
+    if (vote.guildId !== GUILD_ID) return;
+
+    if (vote.status === 'OPEN' && now >= start - CLOSE_EARLY_MS) {
+      await updateVoteStatus(api, vote, 'CLOSED');
+      const entries = await loadEntries(api, voteId);
+      await updatePanel(vote, entries);
+      console.log('[Phoban12] Đã đóng báo danh:', voteId);
+    }
+
+    if (vote.reminderSentAt || now < start - REMIND_EARLY_MS || now >= start) return;
+
+    const guild = await client.guilds.fetch(vote.guildId);
+    const roleId = await raidRoleId(guild);
+    if (!roleId) {
+      console.warn('[Phoban12] Không tìm thấy role @raid. Đặt PHOBAN12_RAID_ROLE_ID trên Render:', voteId);
+      return;
+    }
+    const channel = await client.channels.fetch(vote.channelId);
+    if (!channel?.send) throw new Error('Không gửi được thông báo: kênh vote không tồn tại.');
+    await channel.send({
+      content: `<@&${roleId}> 🔔 **Còn 15 phút đến giờ phó bản!**\n` +
+        `🏯 **${vote.dungeonName}** — ⏰ **${vote.time}**\n` +
+        '🔒 Đã chốt báo danh. Mọi người chuẩn bị vào đội và có mặt đúng giờ.\n' +
+        `📋 [Xem đội hình](https://discord.com/channels/${vote.guildId}/${vote.channelId}/${vote.messageId})`,
+      allowedMentions: { parse: [], roles: [roleId] }
+    });
+    await markReminderSent(api, vote);
+    console.log('[Phoban12] Đã nhắc @raid:', voteId);
+  });
+}
+
+async function checkRaidSchedule() {
+  if (schedulerBusy) return;
+  schedulerBusy = true;
+  try {
+    const api = await getApi();
+    const rows = await readRows(api, "'Phoban12_Votes'!A2:J2000");
+    const now = Date.now();
+    for (const row of rows) {
+      if (!row[0] || !['OPEN', 'CLOSED'].includes(String(row[7] || ''))) continue;
+      if (row[1] !== GUILD_ID) continue;
+      const start = parseRaidTime(row[4], row[6]);
+      if (start === null) continue;
+      // Do not send late reminders for old events. Schedule remains
+      // valid for the 30-minute window before each raid.
+      if (now < start - CLOSE_EARLY_MS || now >= start) continue;
+      if (row[7] === 'CLOSED' && row[9]) continue;
+      try {
+        await closeAndRemind(api, String(row[0]), start, now);
+      } catch (error) {
+        console.error('[Phoban12] Lỗi lịch vote', String(row[0]), error.message);
+      }
+    }
+  } catch (error) {
+    if (Date.now() - lastScheduleError > 60000) {
+      lastScheduleError = Date.now();
+      console.error('[Phoban12] Scheduler:', error.message);
+    }
+  } finally {
+    schedulerBusy = false;
+  }
+}
+
+client.once(Events.ClientReady, () => {
+  // Persist reminder state in Google Sheets, not Render's ephemeral filesystem.
+  getApi().then(api => api.spreadsheets.values.update({
+    spreadsheetId: SHEET_ID,
+    range: "'Phoban12_Votes'!J1",
+    valueInputOption: 'RAW',
+    requestBody: { values: [['ReminderSentAt']] }
+  })).catch(error => console.warn('[Phoban12] Không đặt được tiêu đề lịch nhắc:', error.message));
+  checkRaidSchedule().catch(() => {});
+  const timer = setInterval(() => checkRaidSchedule().catch(() => {}), SCHEDULER_INTERVAL_MS);
+  timer.unref?.();
+});
+
+// ==========================================
 // XU LY DIEM DANH / OFF / ONL MUON / SWAP
 // ==========================================
 
