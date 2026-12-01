@@ -655,7 +655,7 @@ async function markReminderSent(api, vote) {
 }
 
 async function raidRoleId(guild) {
-  const configured = String(process.env.PHOBAN12_RAID_ROLE_ID || '').trim();
+  const configured = String(process.env.PHOBAN12_RAID_ROLE_ID || '1566700649851396096').trim();
   if (configured) {
     const role = await guild.roles.fetch(configured).catch(() => null);
     return role?.id || null;
