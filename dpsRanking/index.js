@@ -6,6 +6,7 @@ const { google } = require('../googleSheets/googleClient');
 const { getGoogleAuthClient } = require('../googleSheets/auth');
 const { extractDps } = require('./vision');
 const { currentClass } = require('./classRoles');
+const { uniqueCharacters } = require('./dedupe');
 
 const SOURCE = '1571427564843442176';
 const BOARD = '1577309280506482759';
@@ -78,7 +79,7 @@ async function targetFor(api,week) {
 async function resultsFor(api,week) {
   const all=await getRows(api,'DPS_Results','A2:H10000');
   return all.map((r,i)=>({row:i+2,week:r[0],userId:String(r[1]||''),ingame:r[2]||'',
-    className:r[3]||'',dps:Number(r[4]),messageId:r[5]||'',url:r[6]||''}))
+    className:r[3]||'',dps:Number(r[4]),messageId:r[5]||'',url:r[6]||'',updatedAt:r[7]||''}))
     .filter(r=>r.week===week&&r.userId&&Number.isSafeInteger(r.dps)&&r.dps>0);
 }
 async function profileFor(api,id) {
@@ -115,7 +116,7 @@ async function syncResultClasses(api,results, guild) {
   return results;
 }
 function boardEmbed(target,results) {
-  const sorted=[...results].sort((a,b)=>b.dps-a.dps);
+  const sorted=uniqueCharacters(results);
   const embed=new EmbedBuilder().setColor(0x758be4)
     .setTitle('🏆 DPS CHECK CỌC — TUẦN '+target.week)
     .setDescription('📷 Gửi ảnh test tại <#'+SOURCE+'>\n' +
