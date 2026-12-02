@@ -32,7 +32,10 @@ const COLOR_SLASH_COMMANDS = [
 const locks = new Map();
 function roleName(item) { return PREFIX + item.emoji + ' ' + item.label; }
 function findColorRole(guild,item) {
-  return guild.roles.cache.find(r => r.name === roleName(item)) || null;
+  // Keep pre-existing color roles created by earlier Monaris versions.
+  // Never create a second role just because the decorative emoji was added.
+  return guild.roles.cache.find(r => r.name === roleName(item)) ||
+    guild.roles.cache.find(r => r.name === PREFIX + item.label) || null;
 }
 async function withMemberLock(userId, task) {
   const before = locks.get(userId) || Promise.resolve();
@@ -80,11 +83,12 @@ async function createColorRoles(guild) {
       if (role.permissions.bitfield !== 0n) {
         throw new Error('Role "' + role.name + '" đã có quyền; không tự sử dụng role này.');
       }
-      if (role.color !== item.color || role.hoist || role.mentionable) {
+      if (role.name !== roleName(item) || role.color !== item.color || role.hoist || role.mentionable) {
         if (!role.editable) throw new Error('Không thể chỉnh role ' + role.name);
         await role.edit({
-          color: item.color, permissions: 0n, hoist: false, mentionable: false,
-          reason: 'Monaris: đồng bộ màu role trang trí'
+          name: roleName(item), color: item.color,
+          permissions: 0n, hoist: false, mentionable: false,
+          reason: 'Monaris: đồng bộ tên, emoji và màu role trang trí'
         });
       }
     }
