@@ -14,6 +14,8 @@ const SHEET_ID = process.env.NOITU_SPREADSHEET_ID ||
 const TAB = 'NoiTu_State';
 const END_AFTER_MS = 10 * 60 * 1000;
 const ACCEPT = '✅', REJECT = '❌';
+// Prevent a stalled Sheets request from blocking the entire message queue.
+const SHEETS_TIMEOUT_MS = 12000;
 
 const NOITU_SLASH_COMMANDS = [
   new SlashCommandBuilder().setName('reset-noitu')
@@ -67,20 +69,21 @@ async function initialize() {
   const api=await sheets();
   const meta=await api.spreadsheets.get({
     spreadsheetId:SHEET_ID,fields:'sheets.properties.title'
-  });
+  }, {timeout:SHEETS_TIMEOUT_MS});
   const has=(meta.data.sheets||[]).some(s=>s.properties.title===TAB);
   if(!has) {
     await api.spreadsheets.batchUpdate({spreadsheetId:SHEET_ID,
-      requestBody:{requests:[{addSheet:{properties:{title:TAB}}}]}});
+      requestBody:{requests:[{addSheet:{properties:{title:TAB}}}]}
+    }, {timeout:SHEETS_TIMEOUT_MS});
     await api.spreadsheets.values.update({
       spreadsheetId:SHEET_ID,range:"'"+TAB+"'!A1:B2",
       valueInputOption:'RAW',
       requestBody:{values:[['ChannelId','StateJSON'],[CHANNEL_ID,JSON.stringify(emptyState())]]}
-    });
+    }, {timeout:SHEETS_TIMEOUT_MS});
   }
   const r=await api.spreadsheets.values.get({
     spreadsheetId:SHEET_ID,range:"'"+TAB+"'!A2:B2"
-  });
+  }, {timeout:SHEETS_TIMEOUT_MS});
   const row=r.data.values?.[0];
   if(row?.[0]===CHANNEL_ID && row[1]) {
     const data=JSON.parse(row[1]);
@@ -103,7 +106,7 @@ async function save() {
     spreadsheetId:SHEET_ID,range:"'"+TAB+"'!A2:B2",
     valueInputOption:'RAW',
     requestBody:{values:[[CHANNEL_ID,JSON.stringify(state)]]}
-  });
+  }, {timeout:SHEETS_TIMEOUT_MS});
 }
 async function channel() {
   const c=await client.channels.fetch(CHANNEL_ID);
@@ -264,7 +267,17 @@ async function inspectDictionaryCommand(i) {
   ];
   await i.editReply(report.join('\n'));
 }
-client.on(Events.MessageCreate,m=>{receive(m).catch(e=>console.error('[NoiTu] Tin nhắn:',e.message));});
+client.on(Events.MessageCreate,m=>{
+  receive(m).catch(async e=>{
+    console.error('[NoiTu] Xử lý tin',m.id,'tại kênh',m.channelId,':',e.message);
+    if(m.channelId!==CHANNEL_ID || m.author?.bot)return;
+    await m.react('⚠️').catch(()=>{});
+    await m.reply({
+      content:'⚠️ Monaris chưa xử lý được từ này do lỗi đồng bộ dữ liệu. Từ chưa được tính; vui lòng gửi lại sau.',
+      allowedMentions:{repliedUser:false}
+    }).catch(()=>{});
+  });
+});
 client.on(Events.InteractionCreate,async i=>{
   if(!i.isChatInputCommand() || !['reset-noitu','ketthuc-noitu','them-tu-noitu','xoa-tu-noitu','kiemtra-noitu'].includes(i.commandName))return;
   try {
