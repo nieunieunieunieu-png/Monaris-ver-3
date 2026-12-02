@@ -10,7 +10,7 @@ const SOURCE = '1571427564843442176';
 const BOARD = '1577309280506482759';
 const SHEET_ID = process.env.DPS_SPREADSHEET_ID || process.env.PHOBAN12_SPREADSHEET_ID || '1gEIRbebFXvVrQ3zOHueHyzXDXySTBTO6B1MuGjcv_O8';
 const MELEE = new Set(['Toái Mộng','Long Ngâm','Huyết Hà','Thiết Y']);
-const CLASSES = new Set([...MELEE,'Tố Vấn','Thần Tương','Cửu Linh']);
+// Bất kỳ môn phái nào không thuộc nhóm tay ngắn đều tính là tay dài.
 const EPHEMERAL = { flags: MessageFlags.Ephemeral };
 const DPS_SLASH_COMMANDS = [
   new SlashCommandBuilder().setName('dpsmuctieu').setDescription('Chủ bot cập nhật mức DPS tối thiểu cho tuần này')
@@ -82,7 +82,7 @@ async function resultsFor(api,week) {
 }
 async function profileFor(api,id) {
   const all=await getRows(api,'Character_Profiles','A2:D3000');
-  const matches=all.filter(r=>String(r[0])===id&&CLASSES.has(String(r[3]||'').trim()));
+  const matches=all.filter(r=>String(r[0])===id&&String(r[3]||'').trim());
   const r=matches.at(-1);
   return r?{ingame:clean(r[2])||'Chưa đặt tên',className:String(r[3]).trim()}:null;
 }
@@ -152,7 +152,9 @@ const images=m=>[...m.attachments.values()].filter(a=>
   ['image/png','image/jpeg','image/webp'].includes(String(a.contentType||'').split(';')[0].toLowerCase()));
 async function processImage(m) {
   const api=await ensure(),week=weekId(),target=await targetFor(api,week);
-  if(!target||!target.melee||!target.ranged)return;
+  if(!target||!target.melee||!target.ranged) {
+    return m.reply({content:'📅 Tuần này chưa có mục tiêu DPS. Vui lòng đợi chủ bot cập nhật.',allowedMentions:{repliedUser:false}});
+  }
   const results=await resultsFor(api,week);
   if(results.some(r=>r.messageId===m.id))return;
   const profile=await profileFor(api,m.author.id);
