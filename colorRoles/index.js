@@ -32,10 +32,17 @@ const COLOR_SLASH_COMMANDS = [
 const locks = new Map();
 function roleName(item) { return item.emoji + ' ' + item.short; }
 function findColorRole(guild,item) {
-  // Match the compact role and both older naming schemes. Renaming keeps
-  // the same role ID, so members do not lose their current color.
+  // Earlier color roles did not all use the same leading emoji or separator.
+  // Examples: "🎨 Màu • ⬜ Bạc Ánh Trăng" and "🌸 Màu • ⬜ Bạc Ánh Trăng".
+  // Only match an old decorated role with the exact palette name at its end;
+  // never reuse an unrelated role merely because its color looks similar.
   const names = [roleName(item), PREFIX + item.emoji + ' ' + item.label, PREFIX + item.label];
-  return guild.roles.cache.find(r => names.includes(r.name)) || null;
+  return guild.roles.cache.find(r => names.includes(r.name)) ||
+    guild.roles.cache.find(r =>
+      r.permissions.bitfield === 0n &&
+      r.name.endsWith(item.label) &&
+      /Màu\s*[•·-]/u.test(r.name)
+    ) || null;
 }
 async function withMemberLock(userId, task) {
   const before = locks.get(userId) || Promise.resolve();
@@ -105,6 +112,30 @@ async function createColorRoles(guild) {
   }
   return created;
 }
+
+// Rename already-created color roles on each Render deploy, without
+// creating new roles or affecting any member assignment / role ID.
+async function renameExistingColorRoles(guild) {
+  await guild.roles.fetch();
+  let changed = 0;
+  for (const item of PALETTE) {
+    const role = findColorRole(guild,item);
+    if (!role || role.name === roleName(item)) continue;
+    if (role.permissions.bitfield !== 0n || !role.editable) {
+      console.warn('[ColorRoles] Không thể đổi tên role:', role?.name);
+      continue;
+    }
+    await role.edit({ name: roleName(item), reason: 'Monaris: rút gọn tên role màu hiện tại' });
+    changed++;
+  }
+  console.log('[ColorRoles] Đã rút gọn tên role màu:',changed,'guild:',guild.id);
+}
+client.once(Events.ClientReady,async()=>{
+  for(const guild of client.guilds.cache.values()) {
+    try { await renameExistingColorRoles(guild); }
+    catch(e) { console.error('[ColorRoles] Đồng bộ tên role:',e.message); }
+  }
+});
 
 async function openColorPanel(interaction) {
   if(interaction.user.id !== OWNER_ID) {
