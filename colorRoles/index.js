@@ -28,6 +28,14 @@ const COLOR_SLASH_COMMANDS = [
   new SlashCommandBuilder()
     .setName('bangmau')
     .setDescription('Chủ bot tạo role màu và đăng bảng chọn màu trong kênh này')
+    .toJSON(),
+  new SlashCommandBuilder()
+    .setName('capnhat-bangmau')
+    .setDescription('Cập nhật bảng màu cũ, giữ nguyên reaction và role của thành viên')
+    .addStringOption(option => option
+      .setName('link')
+      .setDescription('Link tin nhắn bảng màu hiện có')
+      .setRequired(true))
     .toJSON()
 ];
 
@@ -181,6 +189,43 @@ async function openColorPanel(interaction) {
       'Discord không cho bot vượt role cao nhất của chính bot.' : '')
   );
 }
+// Edit the exact existing message: Discord preserves every old reaction,
+// message ID and already assigned color role. Never delete/repost the panel.
+async function updateExistingPanel(interaction) {
+  if(interaction.user.id !== OWNER_ID) {
+    return interaction.reply({content:'⛔ Chỉ chủ bot được cập nhật bảng màu.',flags:MessageFlags.Ephemeral});
+  }
+  const link=interaction.options.getString('link',true).trim();
+  const match=/^https?:\\/\\/(?:www\\.)?(?:discord(?:app)?\\.com)\\/channels\\/(\\d{17,20})\\/(\\d{17,20})\\/(\\d{17,20})(?:\\/?(?:\\?.*)?)?$/.exec(link);
+  if(!match || match[1] !== interaction.guildId) {
+    return interaction.reply({content:'❌ Link tin nhắn Discord không hợp lệ hoặc không thuộc server hiện tại.',flags:MessageFlags.Ephemeral});
+  }
+  await interaction.deferReply({flags:MessageFlags.Ephemeral});
+  const channel=await interaction.guild.channels.fetch(match[2]).catch(()=>null);
+  if(!channel?.messages?.fetch) {
+    return interaction.editReply('❌ Monaris không đọc được kênh chứa bảng màu.');
+  }
+  const message=await channel.messages.fetch(match[3]).catch(()=>null);
+  if(!message || message.author?.id !== client.user.id ||
+      !message.embeds?.some(e=>e.footer?.text===MARKER)) {
+    return interaction.editReply('❌ Link không trỏ đến bảng chọn màu do Monaris tạo.');
+  }
+  const created=await createColorRoles(interaction.guild);
+  await message.edit({embeds:[panelEmbed()]});
+  // Only append missing color reactions; never remove existing reactions.
+  for(const item of PALETTE) {
+    if(!message.reactions.cache.some(reaction=>reaction.emoji.name===item.emoji)) {
+      await message.react(item.emoji);
+    }
+  }
+  return interaction.editReply(
+    '✅ **Đã cập nhật bảng màu cũ** ngay trên tin nhắn gốc.\\n' +
+    '🎨 Hiện có **'+PALETTE.length+' màu**.'+
+    (created.length?' Đã thêm '+created.length+' role màu mới.':'')+
+    '\\n✅ Reaction cũ và role đã gán vẫn giữ nguyên.\\n'+message.url
+  );
+}
+
 async function getPanelReaction(reaction) {
   if(reaction.partial) await reaction.fetch();
   const message = reaction.message;
@@ -260,8 +305,12 @@ async function handleRemovedReaction(reaction,user) {
 }
 
 client.on(Events.InteractionCreate,async interaction=>{
-  if(!interaction.isChatInputCommand() || interaction.commandName!=='bangmau' || !interaction.inGuild())return;
-  try {await openColorPanel(interaction);}
+  if(!interaction.isChatInputCommand() || !interaction.inGuild() ||
+      !['bangmau','capnhat-bangmau'].includes(interaction.commandName))return;
+  try {
+    if(interaction.commandName==='capnhat-bangmau')await updateExistingPanel(interaction);
+    else await openColorPanel(interaction);
+  }
   catch(error){
     console.error('[ColorRoles] Lỗi tạo bảng:',error);
     const content='❌ Không thể tạo bảng màu: '+String(error.message||'Lỗi không xác định').slice(0,350);
