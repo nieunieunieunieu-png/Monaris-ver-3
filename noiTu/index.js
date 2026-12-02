@@ -19,12 +19,18 @@ const NOITU_SLASH_COMMANDS = [
   new SlashCommandBuilder().setName('reset-noitu')
     .setDescription('Chủ bot làm mới chuỗi nối từ tại kênh trò chơi').toJSON(),
   new SlashCommandBuilder().setName('ketthuc-noitu')
-    .setDescription('Kết thúc chuỗi nối từ hiện tại khi không thể nối tiếp').toJSON()
+    .setDescription('Kết thúc chuỗi nối từ hiện tại khi không thể nối tiếp').toJSON(),
+  new SlashCommandBuilder().setName('them-tu-noitu')
+    .setDescription('Chủ bot bổ sung cụm 2 tiếng mà từ điển còn thiếu')
+    .addStringOption(o=>o.setName('tu').setDescription('Ví dụ: tùy âm').setRequired(true)).toJSON(),
+  new SlashCommandBuilder().setName('xoa-tu-noitu')
+    .setDescription('Chủ bot gỡ cụm từ đã bổ sung thủ công')
+    .addStringOption(o=>o.setName('tu').setDescription('Cụm từ cần gỡ').setRequired(true)).toJSON()
 ];
 
 function emptyState() {
   return { status:'active', last:'', lastUser:'', used:[], count:0,
-    lastAcceptedAt:Date.now(), pending:null };
+    lastAcceptedAt:Date.now(), pending:null, customWords:[] };
 }
 let state = emptyState(), loaded = false, loading = null, serial = Promise.resolve();
 
@@ -77,7 +83,8 @@ async function initialize() {
     const data=JSON.parse(row[1]);
     if(data && ['active','ended'].includes(data.status) &&
        Array.isArray(data.used)) {
-      state={...emptyState(),...data,pending:null}; // bỏ lượt vote kiểu cũ
+      state={...emptyState(),...data,pending:null,
+        customWords:Array.isArray(data.customWords)?data.customWords.filter(v=>typeof v==='string').slice(0,500):[]}; // bỏ lượt vote kiểu cũ
     }
   }
   loaded=true;
@@ -141,7 +148,9 @@ async function receive(message) {
       return reject('Không được tự nối hai lượt liên tiếp.');
     }
     // Monaris is the sole referee; nobody needs to react.
-    const verdict=await checkMeaning(phrase);
+    const verdict=state.customWords.includes(phrase)
+      ? {status:'valid',reason:'Đã được chủ bot duyệt bổ sung.'}
+      : await checkMeaning(phrase);
     if(verdict.status==='unknown') {
       await message.react('⚠️').catch(()=>{});
       await message.reply({content:'⚠️ Monaris chưa xác minh được nghĩa của **'+phrase+
@@ -172,7 +181,7 @@ async function resetCommand(i) {
   await i.deferReply({flags:MessageFlags.Ephemeral});
   await enqueue(async()=>{
     await ready();
-    state=emptyState();
+    state={...emptyState(),customWords:[...state.customWords]};
     await save();
     await announce('🔄 **ĐÃ RESET NỐI TỪ**\nChuỗi mới bắt đầu! Hãy gửi cụm từ đầu tiên gồm đúng 2 tiếng.');
   });
@@ -191,7 +200,7 @@ async function endCommand(i) {
     const previousCount=state.count;
     // Replace old chain atomically; the selected seed becomes the only used
     // phrase. It is not counted as a player's accepted turn.
-    state={...emptyState(),last:seed,lastUser:'',used:[seed],count:0};
+    state={...emptyState(),customWords:[...state.customWords],last:seed,lastUser:'',used:[seed],count:0};
     await save();
     await announce('🏁 **KẾT THÚC CHUỖI CŨ** — '+previousCount+' lượt hợp lệ.\n' +
       '🎲 **CHUỖI MỚI BẮT ĐẦU!**\n' +
@@ -201,12 +210,37 @@ async function endCommand(i) {
   });
   await i.editReply(result);
 }
+async function modifyDictionaryCommand(i) {
+  if(i.user.id!==OWNER_ID)return i.reply({content:'⛔ Chỉ chủ bot được chỉnh danh sách từ.',
+    flags:MessageFlags.Ephemeral});
+  const term=validPhrase(i.options.getString('tu',true));
+  if(!term)return i.reply({content:'❌ Cụm từ phải có đúng 2 tiếng tiếng Việt.',
+    flags:MessageFlags.Ephemeral});
+  await i.deferReply({flags:MessageFlags.Ephemeral});
+  const adding=i.commandName==='them-tu-noitu';
+  const result=await enqueue(async()=>{
+    await ready();
+    if(adding) {
+      if(state.customWords.length>=500 && !state.customWords.includes(term))
+        return '❌ Danh sách ngoại lệ đã đủ 500 cụm.';
+      if(!state.customWords.includes(term))state.customWords.push(term);
+    } else {
+      state.customWords=state.customWords.filter(word=>word!==term);
+    }
+    await save();
+    return (adding?'✅ Đã bổ sung **':'✅ Đã gỡ ngoại lệ **')+term+
+      '**. '+(adding?'Monaris sẽ công nhận từ này ở các lượt tiếp theo.':
+      'Từ này sẽ được kiểm tra theo từ điển gốc.');
+  });
+  await i.editReply(result);
+}
 client.on(Events.MessageCreate,m=>{receive(m).catch(e=>console.error('[NoiTu] Tin nhắn:',e.message));});
 client.on(Events.InteractionCreate,async i=>{
-  if(!i.isChatInputCommand() || !['reset-noitu','ketthuc-noitu'].includes(i.commandName))return;
+  if(!i.isChatInputCommand() || !['reset-noitu','ketthuc-noitu','them-tu-noitu','xoa-tu-noitu'].includes(i.commandName))return;
   try {
     if(i.commandName==='reset-noitu')await resetCommand(i);
-    else await endCommand(i);
+    else if(i.commandName==='ketthuc-noitu')await endCommand(i);
+    else await modifyDictionaryCommand(i);
   } catch(e) {
     console.error('[NoiTu] Lệnh:',e.message);
     if(i.deferred||i.replied)await i.editReply('❌ Không cập nhật được chuỗi: '+e.message).catch(()=>{});
