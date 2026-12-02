@@ -196,7 +196,7 @@ async function updateExistingPanel(interaction) {
     return interaction.reply({content:'⛔ Chỉ chủ bot được cập nhật bảng màu.',flags:MessageFlags.Ephemeral});
   }
   const link=interaction.options.getString('link',true).trim();
-  const match=/^https?:\\/\\/(?:www\\.)?(?:discord(?:app)?\\.com)\\/channels\\/(\\d{17,20})\\/(\\d{17,20})\\/(\\d{17,20})(?:\\/?(?:\\?.*)?)?$/.exec(link);
+  const match=/^https?:\/\/(?:www\.)?(?:discord(?:app)?\.com)\/channels\/(\d{17,20})\/(\d{17,20})\/(\d{17,20})(?:\/?(?:\?.*)?)?$/.exec(link);
   if(!match || match[1] !== interaction.guildId) {
     return interaction.reply({content:'❌ Link tin nhắn Discord không hợp lệ hoặc không thuộc server hiện tại.',flags:MessageFlags.Ephemeral});
   }
@@ -219,10 +219,10 @@ async function updateExistingPanel(interaction) {
     }
   }
   return interaction.editReply(
-    '✅ **Đã cập nhật bảng màu cũ** ngay trên tin nhắn gốc.\\n' +
+    '✅ **Đã cập nhật bảng màu cũ** ngay trên tin nhắn gốc.\n' +
     '🎨 Hiện có **'+PALETTE.length+' màu**.'+
     (created.length?' Đã thêm '+created.length+' role màu mới.':'')+
-    '\\n✅ Reaction cũ và role đã gán vẫn giữ nguyên.\\n'+message.url
+    '\n✅ Reaction cũ và role đã gán vẫn giữ nguyên.\n'+message.url
   );
 }
 
