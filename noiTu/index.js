@@ -262,7 +262,7 @@ async function inspectDictionaryCommand(i) {
     'Từ cần kiểm tra: **'+requested.replace(/[\\r\\n@*_`]/g,' ').slice(0,75)+'**',
     'Kết quả: '+JSON.stringify(await checkMeaning(requested))
   ];
-  await i.editReply(report.join('\\n'));
+  await i.editReply(report.join('\n'));
 }
 client.on(Events.MessageCreate,m=>{receive(m).catch(e=>console.error('[NoiTu] Tin nhắn:',e.message));});
 client.on(Events.InteractionCreate,async i=>{
