@@ -28,6 +28,7 @@ const client = require('./client');
 require('./welcome');
 require('./autoRole');
 require('./colorRoles'); // bang pick role mau trang tri theo emoji
+require('./noiTu'); // noi tu theo kenh, xac nhan reaction, ket thuc va reset
 require('./character');
 require('./mechBoss');
 require('./bantime'); // Ban tam thoi va tu dong go ban
