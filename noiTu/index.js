@@ -4,7 +4,7 @@ const { Events, SlashCommandBuilder, EmbedBuilder, MessageFlags } = require('dis
 const client = require('../client');
 const { google } = require('../googleSheets/googleClient');
 const { getGoogleAuthClient } = require('../googleSheets/auth');
-const { checkMeaning, loadDictionary } = require('./meaning');
+const { checkMeaning, loadDictionary, randomStartingPhrase } = require('./meaning');
 
 const CHANNEL_ID = '1577614428604735568';
 const OWNER_ID = '1398428399357268068';
@@ -43,7 +43,7 @@ function validPhrase(raw) {
   if(phrase.length>100 || phrase.length<3 || /[\n\r]/.test(raw))return null;
   if(!/^[\p{L}\p{M}\s-]+$/u.test(phrase))return null;
   const words=tokens(phrase);
-  if(words.length<2 || words.length>5)return null;
+  if(words.length!==2)return null;
   return phrase;
 }
 const lastWord=phrase=>tokens(phrase).at(-1)||'';
@@ -115,7 +115,7 @@ async function end(reason) {
 }
 async function expire(now=Date.now()) {
   if(state.status!=='active')return;
-  if(state.count>0 && now-state.lastAcceptedAt>=END_AFTER_MS) {
+  if(state.last && now-state.lastAcceptedAt>=END_AFTER_MS) {
     await end('Không có từ nối tiếp hợp lệ trong **10 phút**.');
   }
 }
@@ -132,7 +132,7 @@ async function receive(message) {
       if(reason)await message.reply({content:'❌ '+reason,
         allowedMentions:{repliedUser:false}}).catch(()=>{});
     };
-    if(!phrase)return reject('Hãy gửi cụm từ tiếng Việt gồm **2–5 tiếng**, ví dụ **hoa hồng**.');
+    if(!phrase)return reject('Chỉ nhận cụm từ gồm **đúng 2 tiếng**, ví dụ **hoa hồng**.');
     if(state.used.includes(phrase))return reject('Từ **'+phrase+'** đã được dùng trong chuỗi này.');
     if(state.last && firstWord(phrase)!==lastWord(state.last)) {
       return reject('Cần bắt đầu bằng **'+lastWord(state.last)+'** (từ cuối của **'+state.last+'**).');
@@ -174,7 +174,7 @@ async function resetCommand(i) {
     await ready();
     state=emptyState();
     await save();
-    await announce('🔄 **ĐÃ RESET NỐI TỪ**\nChuỗi mới bắt đầu! Hãy gửi cụm từ đầu tiên gồm 2–5 tiếng.');
+    await announce('🔄 **ĐÃ RESET NỐI TỪ**\nChuỗi mới bắt đầu! Hãy gửi cụm từ đầu tiên gồm đúng 2 tiếng.');
   });
   await i.editReply('✅ Đã reset chuỗi tại <#'+CHANNEL_ID+'>.');
 }
@@ -186,10 +186,18 @@ async function endCommand(i) {
   await i.deferReply({flags:MessageFlags.Ephemeral});
   const result=await enqueue(async()=>{
     await ready();
-    if(state.status==='ended')return 'Chuỗi đã kết thúc.';
-    if(state.count===0)return 'Chưa có từ nào được duyệt.';
-    await end('Người chơi đã xác nhận không nối tiếp được.');
-    return '✅ Đã kết thúc chuỗi.';
+    const seed=await randomStartingPhrase();
+    if(!seed)return '⚠️ Từ điển chưa sẵn sàng hoặc không tìm được từ khởi đầu. Chuỗi hiện tại được giữ nguyên.';
+    const previousCount=state.count;
+    // Replace old chain atomically; the selected seed becomes the only used
+    // phrase. It is not counted as a player's accepted turn.
+    state={...emptyState(),last:seed,lastUser:'',used:[seed],count:0};
+    await save();
+    await announce('🏁 **KẾT THÚC CHUỖI CŨ** — '+previousCount+' lượt hợp lệ.\n' +
+      '🎲 **CHUỖI MỚI BẮT ĐẦU!**\n' +
+      '🌱 Từ khởi đầu: **'+seed+'**\n' +
+      '➡️ Hãy nối tiếp bằng cụm **đúng 2 tiếng** bắt đầu với **'+lastWord(seed)+'**.');
+    return '✅ Đã kết thúc chuỗi cũ và mở chuỗi mới bằng **'+seed+'**.';
   });
   await i.editReply(result);
 }
