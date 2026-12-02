@@ -160,9 +160,8 @@ async function receive(message) {
     state.count+=1;
     state.lastAcceptedAt=Date.now();
     await save();
+    // Chỉ đánh dấu ✅ lên tin gốc; không gửi tin nhắn xác nhận riêng.
     await message.react(ACCEPT).catch(()=>{});
-    await message.reply({content:'✅ **Hợp lệ!** Nối tiếp từ **'+lastWord(phrase)+
-      '**. (Chuỗi: '+state.count+' lượt)',allowedMentions:{repliedUser:false}}).catch(()=>{});
   });
 }
 async function resetCommand(i) {
