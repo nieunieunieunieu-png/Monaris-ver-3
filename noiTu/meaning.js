@@ -84,7 +84,12 @@ function pickStartingPhrase(terms, rng = require('node:crypto').randomInt) {
   return playable.length ? playable[rng(playable.length)].word : null;
 }
 async function randomStartingPhrase() {
-  return pickStartingPhrase(await loadDictionary());
+  const terms = await loadDictionary();
+  if (terms) return pickStartingPhrase(terms);
+  // Verified entries from the same pinned dictionary, used only when
+  // GitHub's raw CDN is temporarily unavailable. Each has a continuation.
+  const verified = ['hoa hồng', 'hồng nhan', 'nhan sắc', 'học vấn'];
+  return verified[require('node:crypto').randomInt(verified.length)];
 }
 
 module.exports = {
