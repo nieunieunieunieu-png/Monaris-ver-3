@@ -4,7 +4,7 @@ const { Events, SlashCommandBuilder, EmbedBuilder, MessageFlags } = require('dis
 const client = require('../client');
 const { google } = require('../googleSheets/googleClient');
 const { getGoogleAuthClient } = require('../googleSheets/auth');
-const { checkMeaning, loadDictionary, randomStartingPhrase } = require('./meaning');
+const { checkMeaning, loadDictionary, randomStartingPhrase, hasAvailableContinuation } = require('./meaning');
 
 const CHANNEL_ID = '1577614428604735568';
 const OWNER_ID = '1398428399357268068';
@@ -12,7 +12,6 @@ const SHEET_ID = process.env.NOITU_SPREADSHEET_ID ||
   process.env.PHOBAN12_SPREADSHEET_ID ||
   '1gEIRbebFXvVrQ3zOHueHyzXDXySTBTO6B1MuGjcv_O8';
 const TAB = 'NoiTu_State';
-const END_AFTER_MS = 10 * 60 * 1000;
 const ACCEPT = '✅', REJECT = '❌';
 // Prevent a stalled Sheets request from blocking the entire message queue.
 const SHEETS_TIMEOUT_MS = 12000;
@@ -117,27 +116,34 @@ async function announce(text) {
   const c=await channel();
   await c.send({content:text,allowedMentions:{parse:[]}});
 }
-async function end(reason) {
-  if(state.status==='ended')return;
-  state.status='ended';
-  state.pending=null;
-  await save();
-  await announce('🏁 **KẾT THÚC CHUỖI NỐI TỪ**\n' +
-    reason+'\n📊 Tổng số từ đã nối hợp lệ: **'+state.count+'**.\n' +
-    'Chủ bot dùng /reset-noitu để bắt đầu chuỗi mới.');
-}
-async function expire(now=Date.now()) {
-  if(state.status!=='active')return;
-  if(state.last && now-state.lastAcceptedAt>=END_AFTER_MS) {
-    await end('Không có từ nối tiếp hợp lệ trong **10 phút**.');
+// Called after a valid word (and at startup). No inactivity timeout exists.
+// Only a confirmed absence of unused dictionary continuations ends a chain.
+async function rotateIfExhausted() {
+  if (state.status !== 'active' || !state.last) return false;
+  const more = await hasAvailableContinuation(state.last, state.used, state.customWords);
+  if (more !== false) return false; // true: playable; null: dictionary unavailable
+  const finishedLast = state.last, finishedCount = state.count;
+  const seed = await randomStartingPhrase();
+  if (!seed) {
+    console.warn('[NoiTu] Hết từ nối tiếp nhưng không chọn được từ mở đầu mới');
+    return false;
   }
+  state = {
+    ...emptyState(), customWords:[...state.customWords],
+    last:seed, lastUser:'', used:[seed], count:0
+  };
+  await save();
+  await announce('🏁 **HẾT TỪ NỐI TIẾP** cho **'+finishedLast+'**.\n' +
+    '📊 Chuỗi vừa rồi: **'+finishedCount+' lượt**.\n' +
+    '🎲 **CHUỖI MỚI:** **'+seed+'**\n' +
+    '➡️ Hãy nối cụm **2 tiếng** bắt đầu bằng **'+lastWord(seed)+'**.');
+  return true;
 }
 async function receive(message) {
   if(message.channelId!==CHANNEL_ID || message.author.bot || message.webhookId ||
       !message.guild || !message.content?.trim())return;
   await enqueue(async()=>{
     await ready();
-    await expire();
     if(state.status!=='active')return;
     const phrase=validPhrase(message.content);
     const reject=async reason=>{
@@ -177,6 +183,7 @@ async function receive(message) {
     await save();
     // Chỉ đánh dấu ✅ lên tin gốc; không gửi tin nhắn xác nhận riêng.
     await message.react(ACCEPT).catch(()=>{});
+    await rotateIfExhausted();
   });
 }
 async function resetCommand(i) {
@@ -293,7 +300,7 @@ client.on(Events.InteractionCreate,async i=>{
 });
 client.once(Events.ClientReady,()=>{
   // Discord native slowmode: 5 seconds per member in the word-chain channel.
-  // Keep this separate from word validation and the 10-minute chain timeout.
+  // Keep this separate from word validation; the chain has no inactivity timeout.
   client.channels.fetch(CHANNEL_ID).then(async ch => {
     if (!ch || typeof ch.setRateLimitPerUser !== 'function') {
       console.warn('[NoiTu] Không thể bật slowmode: kênh không hỗ trợ.');
@@ -306,9 +313,6 @@ client.once(Events.ClientReady,()=>{
   }).catch(error => console.error('[NoiTu] Không đặt được slowmode 5s:', error.message));
   console.log('[NoiTu] v3-dictionary active: Viet74K + Wiktionary, /kiemtra-noitu');
   loadDictionary().catch(e=>console.error('[NoiTu] Từ điển:',e.message));
-  ready().then(()=>enqueue(()=>expire())).catch(e=>console.error('[NoiTu] Khởi tạo:',e.message));
-  const timer=setInterval(()=>enqueue(async()=>{await ready();await expire();})
-    .catch(e=>console.warn('[NoiTu] Hẹn giờ:',e.message)),30000);
-  timer.unref?.();
+  ready().then(()=>enqueue(()=>rotateIfExhausted())).catch(e=>console.error('[NoiTu] Khởi tạo:',e.message));
 });
 module.exports={NOITU_SLASH_COMMANDS,normalize,validPhrase};
