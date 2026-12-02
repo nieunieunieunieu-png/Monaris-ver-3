@@ -132,10 +132,20 @@ async function openColorPanel(interaction) {
       await message.react(item.emoji);
     }
   }
+  const ownerMember = await interaction.guild.members.fetch({
+    user: interaction.user.id,force:true
+  }).catch(()=>null);
+  const activeColor = ownerMember && PALETTE
+    .map(item=>findColorRole(interaction.guild,item))
+    .find(role=>role && ownerMember.roles.cache.has(role.id));
+  const blockers = activeColor ? await ensureColorPriority(ownerMember,activeColor) : null;
   return interaction.editReply(
     '✅ Bảng màu đã sẵn sàng! ' +
     (created.length ? 'Đã tạo **' + created.length + '** role màu. ' : 'Các role màu đã có sẵn. ') +
-    '\n' + message.url
+    '\n' + message.url +
+    (blockers ? '\n⚠️ **Màu tên của bé vẫn bị role cao hơn ghi đè:** ' + blockers +
+      '. Vào **Server Settings → Roles**, kéo nhóm **🎨 Màu** lên phía trên role đó. ' +
+      'Discord không cho bot vượt role cao nhất của chính bot.' : '')
   );
 }
 async function getPanelReaction(reaction) {
@@ -146,6 +156,34 @@ async function getPanelReaction(reaction) {
   if(!message.embeds?.some(e => e.footer?.text === MARKER)) return false;
   return Boolean(message.guild);
 }
+
+// Discord displays the color of the highest colored role. A role can be
+// managed but still be overridden by a role ABOVE the bot's own top role.
+function overridingColorRoles(member, desired) {
+  return member.roles.cache
+    .filter(role => role.id !== desired.id && role.color !== 0 &&
+      role.comparePositionTo(desired) > 0)
+    .sort((a,b)=>b.comparePositionTo(a));
+}
+async function ensureColorPriority(member, desired) {
+  const blockers = overridingColorRoles(member, desired);
+  if (!blockers.size) return null;
+  const bot = await member.guild.members.fetchMe();
+  // Never move existing non-color roles or strip their permissions.
+  if (desired.editable && blockers.every(role => bot.roles.highest.comparePositionTo(role) > 0)) {
+    try {
+      const highestBlocker = blockers.first();
+      await desired.setPosition(highestBlocker.position + 1, {
+        reason:'Monaris: role mau phai uu tien hon role dang ghi de mau'
+      });
+      if (!overridingColorRoles(member, desired).size) return null;
+    } catch (error) {
+      console.warn('[ColorRoles] Không thể nâng role màu:', error.message);
+    }
+  }
+  return overridingColorRoles(member, desired).map(role=>role.name).join(', ');
+}
+
 async function handleAddedReaction(reaction,user) {
   if(user.bot || !PALETTE.some(x => x.emoji===reaction.emoji.name)) return;
   if(!await getPanelReaction(reaction)) return;
@@ -161,6 +199,11 @@ async function handleAddedReaction(reaction,user) {
     if(old.length) await member.roles.remove(old,'Monaris: chuyển sang màu khác');
     if(!member.roles.cache.has(desired.id)) {
       await member.roles.add(desired,'Monaris: người chơi chọn màu ' + chosen.label);
+    }
+    const blockers=await ensureColorPriority(member,desired);
+    if (blockers) {
+      console.warn('[ColorRoles] Role màu của user ' + user.id +
+        ' bị role cao hơn ghi đè: ' + blockers);
     }
     // Match reaction display to the one active color when Manage Messages is granted.
     for(const item of PALETTE) {
