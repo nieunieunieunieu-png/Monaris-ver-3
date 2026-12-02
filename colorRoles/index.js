@@ -30,7 +30,7 @@ const COLOR_SLASH_COMMANDS = [
 ];
 
 const locks = new Map();
-function roleName(item) { return PREFIX + item.label; }
+function roleName(item) { return PREFIX + item.emoji + ' ' + item.label; }
 function findColorRole(guild,item) {
   return guild.roles.cache.find(r => r.name === roleName(item)) || null;
 }
@@ -90,6 +90,13 @@ async function createColorRoles(guild) {
     }
     if (!role.editable) {
       throw new Error('Role "' + role.name + '" cao hơn hoặc bằng role bot, không thể gán.');
+    }
+    // Place decorative color roles just below Monaris's highest role, so
+    // they can color names unless a member has an even higher colored role.
+    const highest = me.roles.highest.position;
+    const targetPosition = Math.max(1, highest - 1);
+    if (role.position < targetPosition) {
+      await role.setPosition(targetPosition, { reason: 'Monaris: uu tien hien mau ten cho role mau' });
     }
   }
   return created;
