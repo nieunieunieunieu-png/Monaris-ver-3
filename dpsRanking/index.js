@@ -97,7 +97,7 @@ function boardEmbed(target,results) {
     .setTimestamp();
   for(const [key,label,min] of [['melee','⚔️ TAY NGẮN',target.melee],['ranged','🏹 TAY DÀI',target.ranged]]) {
     const top=results.filter(x=>group(x.className)===key).sort((a,b)=>b.dps-a.dps).slice(0,10);
-    const lines=top.map((x,i)=>(i+1)+'. <@'+x.userId+'> ('+clean(x.className)+') — **'+fmt(x.dps)+'** '+(x.dps>=min?'✅':'❌'));
+    const lines=top.map((x,i)=>(i+1)+'. **'+clean(x.ingame)+'** — **'+fmt(x.dps)+' DPS** '+(x.dps>=min?'✅':'❌'));
     embed.addFields({name:label,value:lines.length?lines.join('\n').slice(0,1024):'*Chưa có kết quả*'});
   }
   return embed;
@@ -165,13 +165,13 @@ async function processImage(m) {
   if(!parsed.dps)return m.reply({content:'⚠️ '+(parsed.error||'Không nhận diện được số DPS.')+' Chưa ghi vào bảng.',allowedMentions:{repliedUser:false}});
   const previous=results.find(r=>r.userId===m.author.id);
   if(!previous||parsed.dps>previous.dps) {
-    const value=[week,m.author.id,profile.ingame,profile.className,parsed.dps,m.id,files[0].url,new Date().toISOString()];
+    const value=[week,m.author.id,clean(parsed.name),profile.className,parsed.dps,m.id,files[0].url,new Date().toISOString()];
     if(previous)await setRow(api,'DPS_Results',previous.row,value);
     else await append(api,'DPS_Results',value);
     await refreshBoard();
   }
   const needed=group(profile.className)==='melee'?target.melee:target.ranged;
-  return m.reply({content:'📊 **'+profile.className+' — '+fmt(parsed.dps)+' DPS**\n'+
+  return m.reply({content:'📊 **'+clean(parsed.name)+' — '+fmt(parsed.dps)+' DPS**\n'+
     (parsed.dps>=needed?'✅ Đạt mức tối thiểu':'❌ Chưa đạt, thiếu '+fmt(needed-parsed.dps)+' DPS')+
     (previous&&parsed.dps<=previous.dps?'\n🏆 Giữ kỷ lục tuần: '+fmt(previous.dps)+' DPS.':'\n🏆 Đã cập nhật bảng TOP DPS.'),
     allowedMentions:{repliedUser:false}});
