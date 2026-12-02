@@ -1,0 +1,192 @@
+'use strict';
+
+const {
+  Events, SlashCommandBuilder, PermissionFlagsBits,
+  EmbedBuilder, MessageFlags
+} = require('discord.js');
+const client = require('../client');
+
+// Owner-only panel creation. Picking a color is open to everyone.
+const OWNER_ID = '1398428399357268068';
+const MARKER = 'MONARIS_COLOR_PICK_V1';
+const PREFIX = '🎨 Màu • ';
+const PALETTE = [
+  { emoji: '🩷', label: 'Hồng Sakura', color: 0xF48FB1 },
+  { emoji: '🟥', label: 'Đỏ Ruby', color: 0xE85D75 },
+  { emoji: '🟧', label: 'Cam San Hô', color: 0xFF9A62 },
+  { emoji: '🟨', label: 'Vàng Nắng', color: 0xF5C95B },
+  { emoji: '🟩', label: 'Xanh Mint', color: 0x52C9A5 },
+  { emoji: '🩵', label: 'Xanh Băng', color: 0x7AD7E8 },
+  { emoji: '🟦', label: 'Xanh Đại Dương', color: 0x6498EB },
+  { emoji: '🟪', label: 'Tím Lavender', color: 0xA78BFA },
+  { emoji: '🟫', label: 'Nâu Cacao', color: 0xB58B77 },
+  { emoji: '⬜', label: 'Bạc Ánh Trăng', color: 0xD7E1EB }
+];
+const COLOR_SLASH_COMMANDS = [
+  new SlashCommandBuilder()
+    .setName('bangmau')
+    .setDescription('Chủ bot tạo role màu và đăng bảng chọn màu trong kênh này')
+    .toJSON()
+];
+
+const locks = new Map();
+function roleName(item) { return PREFIX + item.label; }
+function findColorRole(guild,item) {
+  return guild.roles.cache.find(r => r.name === roleName(item)) || null;
+}
+async function withMemberLock(userId, task) {
+  const before = locks.get(userId) || Promise.resolve();
+  const running = before.catch(() => {}).then(task);
+  locks.set(userId,running);
+  try { return await running; }
+  finally { if(locks.get(userId)===running) locks.delete(userId); }
+}
+function panelEmbed() {
+  const lines = PALETTE.map(item => item.emoji + ' **' + item.label + '**');
+  return new EmbedBuilder()
+    .setColor(0xA78BFA)
+    .setTitle('🎨 CHỌN MÀU TÊN CỦA BẠN')
+    .setDescription(
+      'Chạm vào **emoji** bên dưới để nhận role màu tương ứng.\n' +
+      'Mỗi người chỉ giữ **1 role màu**. Chọn màu khác sẽ tự đổi màu cũ.\n' +
+      'Bỏ reaction đang chọn để trở về màu mặc định.\n\n' +
+      lines.join('\n') + '\n\n' +
+      '✨ Role chỉ để trang trí tên — **không cấp bất kỳ quyền nào**.'
+    )
+    .setFooter({ text: MARKER });
+}
+
+async function createColorRoles(guild) {
+  const me = await guild.members.fetchMe();
+  if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) {
+    throw new Error('Monaris cần quyền Manage Roles để tạo và gán role màu.');
+  }
+  await guild.roles.fetch();
+  const created = [];
+  for (const item of PALETTE) {
+    let role = findColorRole(guild,item);
+    if (!role) {
+      role = await guild.roles.create({
+        name: roleName(item),
+        color: item.color,
+        permissions: 0n,
+        hoist: false,
+        mentionable: false,
+        reason: 'Monaris: role màu trang trí, không có quyền'
+      });
+      created.push(role.name);
+    } else {
+      // Never silently reuse a privileged role.
+      if (role.permissions.bitfield !== 0n) {
+        throw new Error('Role "' + role.name + '" đã có quyền; không tự sử dụng role này.');
+      }
+      if (role.color !== item.color || role.hoist || role.mentionable) {
+        if (!role.editable) throw new Error('Không thể chỉnh role ' + role.name);
+        await role.edit({
+          color: item.color, permissions: 0n, hoist: false, mentionable: false,
+          reason: 'Monaris: đồng bộ màu role trang trí'
+        });
+      }
+    }
+    if (!role.editable) {
+      throw new Error('Role "' + role.name + '" cao hơn hoặc bằng role bot, không thể gán.');
+    }
+  }
+  return created;
+}
+
+async function openColorPanel(interaction) {
+  if(interaction.user.id !== OWNER_ID) {
+    return interaction.reply({
+      content:'⛔ Chỉ chủ bot được tạo bảng màu.',
+      flags:MessageFlags.Ephemeral
+    });
+  }
+  await interaction.deferReply({flags:MessageFlags.Ephemeral});
+  if(!interaction.channel?.send || !interaction.channel?.messages?.fetch) {
+    return interaction.editReply('❌ Kênh này không hỗ trợ đăng bảng chọn màu.');
+  }
+  const created = await createColorRoles(interaction.guild);
+  // Reuse a recent panel when re-running /bangmau in the same channel.
+  const recent = await interaction.channel.messages.fetch({limit:100});
+  let message = recent.find(m => m.author.id === client.user.id &&
+    m.embeds?.some(e => e.footer?.text === MARKER));
+  if (message) {
+    await message.edit({embeds:[panelEmbed()]});
+  } else {
+    message = await interaction.channel.send({embeds:[panelEmbed()]});
+  }
+  for(const item of PALETTE) {
+    if(!message.reactions.cache.some(r => r.emoji.name === item.emoji)) {
+      await message.react(item.emoji);
+    }
+  }
+  return interaction.editReply(
+    '✅ Bảng màu đã sẵn sàng! ' +
+    (created.length ? 'Đã tạo **' + created.length + '** role màu. ' : 'Các role màu đã có sẵn. ') +
+    '\n' + message.url
+  );
+}
+async function getPanelReaction(reaction) {
+  if(reaction.partial) await reaction.fetch();
+  const message = reaction.message;
+  if(message.partial) await message.fetch();
+  if(message.author?.id !== client.user?.id) return false;
+  if(!message.embeds?.some(e => e.footer?.text === MARKER)) return false;
+  return Boolean(message.guild);
+}
+async function handleAddedReaction(reaction,user) {
+  if(user.bot || !PALETTE.some(x => x.emoji===reaction.emoji.name)) return;
+  if(!await getPanelReaction(reaction)) return;
+  const chosen = PALETTE.find(x => x.emoji===reaction.emoji.name);
+  const guild = reaction.message.guild;
+  await withMemberLock(user.id,async()=>{
+    await guild.roles.fetch();
+    const member = await guild.members.fetch({user:user.id,force:true});
+    const desired = findColorRole(guild,chosen);
+    if(!desired?.editable) return;
+    const allColorRoles = PALETTE.map(x=>findColorRole(guild,x)).filter(Boolean);
+    const old = allColorRoles.filter(role => role.id!==desired.id && member.roles.cache.has(role.id));
+    if(old.length) await member.roles.remove(old,'Monaris: chuyển sang màu khác');
+    if(!member.roles.cache.has(desired.id)) {
+      await member.roles.add(desired,'Monaris: người chơi chọn màu ' + chosen.label);
+    }
+    // Match reaction display to the one active color when Manage Messages is granted.
+    for(const item of PALETTE) {
+      if(item.emoji===chosen.emoji) continue;
+      const other = reaction.message.reactions.cache.find(r=>r.emoji.name===item.emoji);
+      if(other) await other.users.remove(user.id).catch(()=>{});
+    }
+  });
+}
+async function handleRemovedReaction(reaction,user) {
+  if(user.bot || !PALETTE.some(x=>x.emoji===reaction.emoji.name)) return;
+  if(!await getPanelReaction(reaction)) return;
+  const chosen=PALETTE.find(x=>x.emoji===reaction.emoji.name);
+  await withMemberLock(user.id,async()=>{
+    const member=await reaction.message.guild.members.fetch({user:user.id,force:true}).catch(()=>null);
+    const role=findColorRole(reaction.message.guild,chosen);
+    if(member && role?.editable && member.roles.cache.has(role.id)) {
+      await member.roles.remove(role,'Monaris: bỏ chọn màu');
+    }
+  });
+}
+
+client.on(Events.InteractionCreate,async interaction=>{
+  if(!interaction.isChatInputCommand() || interaction.commandName!=='bangmau' || !interaction.inGuild())return;
+  try {await openColorPanel(interaction);}
+  catch(error){
+    console.error('[ColorRoles] Lỗi tạo bảng:',error);
+    const content='❌ Không thể tạo bảng màu: '+String(error.message||'Lỗi không xác định').slice(0,350);
+    if(interaction.deferred||interaction.replied)await interaction.editReply(content).catch(()=>{});
+    else await interaction.reply({content,flags:MessageFlags.Ephemeral}).catch(()=>{});
+  }
+});
+client.on(Events.MessageReactionAdd,(reaction,user)=>{
+  handleAddedReaction(reaction,user).catch(e=>console.error('[ColorRoles] Chọn màu:',e.message));
+});
+client.on(Events.MessageReactionRemove,(reaction,user)=>{
+  handleRemovedReaction(reaction,user).catch(e=>console.error('[ColorRoles] Bỏ màu:',e.message));
+});
+
+module.exports={COLOR_SLASH_COMMANDS,PALETTE};
