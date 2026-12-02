@@ -22,8 +22,8 @@ const pendingImages = [];
 let processing = false;
 let boardChain = Promise.resolve();
 
-function weekId() {
-  const d = new Date(Date.now() + 7 * 3600000);
+function weekId(timestamp = Date.now()) {
+  const d = new Date(timestamp + 7 * 3600000);
   const weekday = d.getUTCDay() || 7;
   d.setUTCDate(d.getUTCDate() - weekday + 1);
   return d.toISOString().slice(0,10);
@@ -150,6 +150,7 @@ async function setTarget(i) {
   if(current)await setRow(api,'DPS_Targets',current.row,value);
   else await append(api,'DPS_Targets',value);
   await refreshBoard();
+  void backfillThisWeek();
   return i.editReply('✅ Tuần **'+week+'** đã cập nhật:\n⚔️ Tay ngắn: **'+fmt(melee)+' DPS**\n🏹 Tay dài: **'+fmt(ranged)+' DPS**.');
 }
 async function minimum(i) {
@@ -166,18 +167,27 @@ async function minimum(i) {
 }
 const images=m=>[...m.attachments.values()].filter(a=>
   ['image/png','image/jpeg','image/webp'].includes(String(a.contentType||'').split(';')[0].toLowerCase()));
-async function processImage(m) {
-  const api=await ensure(),week=weekId(),target=await targetFor(api,week);
+async function processImage(m, silent = false) {
+  const api=await ensure(),week=weekId(m.createdTimestamp || Date.now());
+  if (week !== weekId()) return;
+  const target=await targetFor(api,week);
   if(!target||!target.melee||!target.ranged) {
-    return m.reply({content:'📅 Tuần này chưa có mục tiêu DPS. Vui lòng đợi chủ bot cập nhật.',allowedMentions:{repliedUser:false}});
+    if (!silent) return m.reply({content:'📅 Tuần này chưa có mục tiêu DPS. Vui lòng đợi chủ bot cập nhật.',allowedMentions:{repliedUser:false}});
+    return;
   }
   const results=await resultsFor(api,week);
   if(results.some(r=>r.messageId===m.id))return;
   const profile=await profileFor(api,m.author.id).catch(()=>null);
   const files=images(m);
-  if(files.length!==1)return m.reply({content:'📷 Vui lòng gửi 1 ảnh DPS mỗi tin nhắn để tránh đọc nhầm.',allowedMentions:{repliedUser:false}});
+  if(files.length!==1) {
+    if (!silent) return m.reply({content:'📷 Vui lòng gửi 1 ảnh DPS mỗi tin nhắn để tránh đọc nhầm.',allowedMentions:{repliedUser:false}});
+    return;
+  }
   const parsed=await extractDps(files[0]);
-  if(!parsed.dps)return m.reply({content:'⚠️ '+(parsed.error||'Không nhận diện được số DPS.')+' Chưa ghi vào bảng.',allowedMentions:{repliedUser:false}});
+  if(!parsed.dps) {
+    if (!silent) return m.reply({content:'⚠️ '+(parsed.error||'Không nhận diện được số DPS.')+' Chưa ghi vào bảng.',allowedMentions:{repliedUser:false}});
+    return;
+  }
   const previous=results.find(r=>r.userId===m.author.id);
   if(!previous||parsed.dps>previous.dps) {
     const value=[week,m.author.id,clean(parsed.name),profile?.className||'',parsed.dps,m.id,files[0].url,new Date().toISOString()];
@@ -186,6 +196,7 @@ async function processImage(m) {
     await refreshBoard();
   }
   const needed=profile?.className?(group(profile.className)==='melee'?target.melee:target.ranged):null;
+  if (silent) return;
   return m.reply({content:'📊 **'+clean(parsed.name)+' — '+fmt(parsed.dps)+' DPS**\n'+
     (needed===null?'➖ Chưa có môn phái để đối chiếu DPS tối thiểu':parsed.dps>=needed?'✅ Đạt mức tối thiểu':'❌ Chưa đạt, thiếu '+fmt(needed-parsed.dps)+' DPS')+
     (previous&&parsed.dps<=previous.dps?'\n🏆 Giữ kỷ lục tuần: '+fmt(previous.dps)+' DPS.':'\n🏆 Đã cập nhật bảng TOP DPS.'),
@@ -197,15 +208,56 @@ async function drain() {
   try {
     while(pendingImages.length) {
       const m=pendingImages.shift();
-      try {await processImage(m);}catch(error){console.error('[DpsRanking]',error.message);}
+      try {await processImage(m.message, m.silent);}catch(error){console.error('[DpsRanking]',error.message);}
     }
   } finally {processing=false;}
 }
 client.on(Events.MessageCreate,m=>{
   if(m.channelId!==SOURCE||!m.guild||!m.author||m.author.bot||m.webhookId||!m.attachments?.size||!images(m).length)return;
   if(pendingImages.length>100)return;
-  pendingImages.push(m);void drain();
+  pendingImages.push({message:m,silent:false});void drain();
 });
+// Catch up with screenshots already posted this week, rather than waiting
+// for everyone to re-upload. Discord fetch limit: 2 pages / 200 latest posts,
+// capped at 80 images per startup to control Gemini API cost.
+let backfillRunning = false;
+async function backfillThisWeek() {
+  if (backfillRunning || !client.isReady()) return;
+  backfillRunning = true;
+  try {
+    const api = await ensure();
+    if (!await targetFor(api, weekId())) return;
+    const channel = await client.channels.fetch(SOURCE);
+    if (!channel?.messages?.fetch) return;
+    const messages = [];
+    let before;
+    for (let page = 0; page < 2; page++) {
+      const batch = await channel.messages.fetch({limit:100,...(before?{before}:{})});
+      if (!batch.size) break;
+      for (const m of batch.values()) {
+        if (weekId(m.createdTimestamp) !== weekId()) continue;
+        if (m.author?.bot || m.webhookId || !m.attachments?.size || images(m).length !== 1) continue;
+        messages.push(m);
+      }
+      before = batch.last()?.id;
+      if (batch.size < 100) break;
+    }
+    // Oldest first; a newer/better score replaces an older one.
+    messages.sort((a,b)=>a.createdTimestamp-b.createdTimestamp);
+    const existing = await resultsFor(api, weekId());
+    const knownMessages = new Set(existing.map(x=>x.messageId));
+    const candidates = messages.filter(m=>!knownMessages.has(m.id)).slice(-80);
+    for (const m of candidates) pendingImages.push({message:m,silent:true});
+    if (candidates.length) {
+      console.log('[DpsRanking] Đang bổ sung ảnh DPS tuần này:',candidates.length);
+      void drain();
+    }
+  } catch(error) {
+    console.error('[DpsRanking] Lỗi lấy ảnh test cọc cũ:',error.message);
+  } finally {
+    backfillRunning = false;
+  }
+}
 client.on(Events.InteractionCreate,async i=>{
   try {
     if(i.isChatInputCommand()&&i.commandName==='dpsmuctieu')return await setTarget(i);
@@ -217,5 +269,7 @@ client.on(Events.InteractionCreate,async i=>{
     else await i.reply({content:reply,...EPHEMERAL}).catch(()=>{});
   }
 });
-client.once(Events.ClientReady,()=>{refreshBoard().catch(e=>console.warn('[DpsRanking] Board:',e.message));});
+client.once(Events.ClientReady,()=>{
+  refreshBoard().then(()=>backfillThisWeek()).catch(e=>console.warn('[DpsRanking] Board:',e.message));
+});
 module.exports={DPS_SLASH_COMMANDS};
