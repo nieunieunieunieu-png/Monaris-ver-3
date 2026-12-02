@@ -179,13 +179,18 @@ async function resetCommand(i) {
     flags:MessageFlags.Ephemeral
   });
   await i.deferReply({flags:MessageFlags.Ephemeral});
-  await enqueue(async()=>{
+  const result=await enqueue(async()=>{
     await ready();
-    state={...emptyState(),customWords:[...state.customWords]};
+    const seed=await randomStartingPhrase();
+    if(!seed)return '⚠️ Từ điển chưa sẵn sàng hoặc không tìm được từ khởi đầu. Chuỗi hiện tại được giữ nguyên.';
+    state={...emptyState(),customWords:[...state.customWords],last:seed,lastUser:'',used:[seed],count:0};
     await save();
-    await announce('🔄 **ĐÃ RESET NỐI TỪ**\nChuỗi mới bắt đầu! Hãy gửi cụm từ đầu tiên gồm đúng 2 tiếng.');
+    await announce('🔄 **ĐÃ RESET NỐI TỪ**\n' +
+      '🎲 Từ mở đầu: **'+seed+'**\n' +
+      '➡️ Hãy nối tiếp bằng cụm **đúng 2 tiếng** bắt đầu với **'+lastWord(seed)+'**.');
+    return '✅ Đã reset và bắt đầu chuỗi mới bằng **'+seed+'** tại <#'+CHANNEL_ID+'>.';
   });
-  await i.editReply('✅ Đã reset chuỗi tại <#'+CHANNEL_ID+'>.');
+  await i.editReply(result);
 }
 async function endCommand(i) {
   if(i.channelId!==CHANNEL_ID)return i.reply({
