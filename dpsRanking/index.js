@@ -187,7 +187,7 @@ async function minimum(i) {
   const week=i.customId.split(':')[2],api=await ensure(),target=await targetFor(api,week);
   if(!target)return i.editReply('Chưa thiết lập DPS tối thiểu.');
   const className=await classFromDiscord(i.user.id,i.guild);
-  if(!className)return i.editReply('🎯 Tay ngắn: **'+fmt(target.melee)+' DPS**\\n🎯 Tay dài: **'+fmt(target.ranged)+' DPS**\\n\\nBạn chưa chọn role môn phái Discord hoặc có nhiều role môn phái.');
+  if(!className)return i.editReply('🎯 Tay ngắn: **'+fmt(target.melee)+' DPS**\n🎯 Tay dài: **'+fmt(target.ranged)+' DPS**\n\nBạn chưa chọn role môn phái Discord hoặc có nhiều role môn phái.');
   const needed=group(className)==='melee'?target.melee:target.ranged;
   const results=await resultsFor(api,week),best=results.find(r=>r.userId===i.user.id);
   const result=best?(best.dps>=needed?'✅ Đạt yêu cầu, vượt '+fmt(best.dps-needed)+' DPS.':'❌ Chưa đạt, thiếu '+fmt(needed-best.dps)+' DPS.'):'📸 Chưa có kết quả tuần này.';
@@ -297,6 +297,20 @@ client.on(Events.InteractionCreate,async i=>{
     if(i.deferred||i.replied)await i.editReply(reply).catch(()=>{});
     else await i.reply({content:reply,...EPHEMERAL}).catch(()=>{});
   }
+});
+// When a member changes the selected class role, correct the already-posted
+// weekly board without requiring another DPS image.
+let classRefreshTimer = null;
+client.on(Events.GuildMemberUpdate,(before,after)=>{
+  const oldIds=new Set(before.roles.cache.keys());
+  const newIds=new Set(after.roles.cache.keys());
+  if(oldIds.size===newIds.size&&[...oldIds].every(id=>newIds.has(id)))return;
+  if(classRefreshTimer)clearTimeout(classRefreshTimer);
+  classRefreshTimer=setTimeout(()=>{
+    classRefreshTimer=null;
+    refreshBoard().catch(e=>console.warn('[DpsRanking] Cập nhật role:',e.message));
+  },5000);
+  classRefreshTimer.unref?.();
 });
 client.once(Events.ClientReady,()=>{
   refreshBoard().then(()=>backfillThisWeek()).catch(e=>console.warn('[DpsRanking] Board:',e.message));
