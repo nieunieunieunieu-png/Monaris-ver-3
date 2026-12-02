@@ -117,6 +117,29 @@ function pickStartingPhrase(terms, rng = require('node:crypto').randomInt) {
   );
   return playable.length ? playable[rng(playable.length)].word : null;
 }
+// null means the dictionary could not be checked, so never end the chain
+// merely because of a temporary network failure.
+async function hasAvailableContinuation(lastPhrase, usedPhrases = [], customWords = []) {
+  const terms = await loadDictionary();
+  if (!terms) return null;
+  const last = normalizeWord(lastPhrase).split(' ').at(-1);
+  if (!last) return null;
+  const used = new Set(usedPhrases.map(normalizeWord));
+  const canFollow = phrase => {
+    if (used.has(phrase)) return false;
+    const parts = phrase.split(' ');
+    return parts.length === 2 && parts[0] === last &&
+      parts.every(part => /^[\p{L}\p{M}]+$/u.test(part));
+  };
+  for (const phrase of terms) {
+    if (canFollow(phrase)) return true;
+  }
+  for (const phrase of customWords.map(normalizeWord)) {
+    if (canFollow(phrase)) return true;
+  }
+  return false;
+}
+
 async function randomStartingPhrase() {
   const terms = await loadDictionary();
   if (terms) return pickStartingPhrase(terms);
@@ -128,5 +151,5 @@ async function randomStartingPhrase() {
 
 module.exports = {
   checkMeaning, loadDictionary, parseDictionary, normalizeWord,
-  pickStartingPhrase, randomStartingPhrase
+  pickStartingPhrase, randomStartingPhrase, hasAvailableContinuation
 };
