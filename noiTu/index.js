@@ -279,6 +279,18 @@ client.on(Events.InteractionCreate,async i=>{
   }
 });
 client.once(Events.ClientReady,()=>{
+  // Discord native slowmode: 5 seconds per member in the word-chain channel.
+  // Keep this separate from word validation and the 10-minute chain timeout.
+  client.channels.fetch(CHANNEL_ID).then(async ch => {
+    if (!ch || typeof ch.setRateLimitPerUser !== 'function') {
+      console.warn('[NoiTu] Không thể bật slowmode: kênh không hỗ trợ.');
+      return;
+    }
+    if (ch.rateLimitPerUser !== 5) {
+      await ch.setRateLimitPerUser(5, 'Monaris: slowmode nối từ 5 giây');
+    }
+    console.log('[NoiTu] Slowmode 5s:', CHANNEL_ID);
+  }).catch(error => console.error('[NoiTu] Không đặt được slowmode 5s:', error.message));
   console.log('[NoiTu] v3-dictionary active: Viet74K + Wiktionary, /kiemtra-noitu');
   loadDictionary().catch(e=>console.error('[NoiTu] Từ điển:',e.message));
   ready().then(()=>enqueue(()=>expire())).catch(e=>console.error('[NoiTu] Khởi tạo:',e.message));
