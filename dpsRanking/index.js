@@ -87,12 +87,12 @@ async function profileFor(api,id) {
   return r?{ingame:clean(r[2])||'Chưa đặt tên',className:String(r[3]).trim()}:null;
 }
 function boardEmbed(target,results) {
-  const sorted=[...results].sort((a,b)=>b.dps-a.dps).slice(0,20);
+  const sorted=[...results].sort((a,b)=>b.dps-a.dps);
   const embed=new EmbedBuilder().setColor(0x758be4)
-    .setTitle('🏆 TOP DPS CHECK CỌC — TUẦN '+target.week)
+    .setTitle('🏆 DPS CHECK CỌC — TUẦN '+target.week)
     .setDescription('📷 Gửi ảnh test tại <#'+SOURCE+'>\n' +
       'Xếp hạng chung theo **DPS cao nhất mỗi người trong tuần**.\n' +
-      '✅ Đạt · ❌ Chưa đạt (theo môn phái)\n\n' +
+      '✅ Đạt · ❌ Chưa đạt · ➖ Chưa rõ môn phái\n\n' +
       '🎯 Nhấn **DPS tối thiểu** để xem ngưỡng và kết quả cá nhân.')
     .setTimestamp();
   if(!sorted.length) {
@@ -101,10 +101,10 @@ function boardEmbed(target,results) {
     // Tách thành nhiều field chỉ để đáp ứng giới hạn 1024 ký tự của Discord;
     // vẫn là MỘT bảng xếp hạng liên tục, không chia theo nhóm tay ngắn/dài.
     const lines=sorted.map((x,i)=>{
-      const minimum=group(x.className)==='melee'?target.melee:target.ranged;
+      const minimum=x.className ? (group(x.className)==='melee'?target.melee:target.ranged) : null;
       const icon=i===0?'🥇':i===1?'🥈':i===2?'🥉':String(i+1)+'.';
-      return icon+' **'+clean(x.ingame)+'** · '+clean(x.className)+
-        ' — **'+fmt(x.dps)+' DPS** '+(x.dps>=minimum?'✅':'❌');
+      return icon+' **'+clean(x.ingame)+'**'+(x.className?' · '+clean(x.className):'')+
+        ' — **'+fmt(x.dps)+' DPS** '+(minimum===null?'➖':x.dps>=minimum?'✅':'❌');
     });
     let part='',section=1;
     for(const line of lines) {
@@ -173,22 +173,21 @@ async function processImage(m) {
   }
   const results=await resultsFor(api,week);
   if(results.some(r=>r.messageId===m.id))return;
-  const profile=await profileFor(api,m.author.id);
-  if(!profile)return m.reply({content:'⚠️ Chưa tìm thấy hồ sơ môn phái của bạn. Hãy đăng ký nhân vật trước.',allowedMentions:{repliedUser:false}});
+  const profile=await profileFor(api,m.author.id).catch(()=>null);
   const files=images(m);
   if(files.length!==1)return m.reply({content:'📷 Vui lòng gửi 1 ảnh DPS mỗi tin nhắn để tránh đọc nhầm.',allowedMentions:{repliedUser:false}});
   const parsed=await extractDps(files[0]);
   if(!parsed.dps)return m.reply({content:'⚠️ '+(parsed.error||'Không nhận diện được số DPS.')+' Chưa ghi vào bảng.',allowedMentions:{repliedUser:false}});
   const previous=results.find(r=>r.userId===m.author.id);
   if(!previous||parsed.dps>previous.dps) {
-    const value=[week,m.author.id,clean(parsed.name),profile.className,parsed.dps,m.id,files[0].url,new Date().toISOString()];
+    const value=[week,m.author.id,clean(parsed.name),profile?.className||'',parsed.dps,m.id,files[0].url,new Date().toISOString()];
     if(previous)await setRow(api,'DPS_Results',previous.row,value);
     else await append(api,'DPS_Results',value);
     await refreshBoard();
   }
-  const needed=group(profile.className)==='melee'?target.melee:target.ranged;
+  const needed=profile?.className?(group(profile.className)==='melee'?target.melee:target.ranged):null;
   return m.reply({content:'📊 **'+clean(parsed.name)+' — '+fmt(parsed.dps)+' DPS**\n'+
-    (parsed.dps>=needed?'✅ Đạt mức tối thiểu':'❌ Chưa đạt, thiếu '+fmt(needed-parsed.dps)+' DPS')+
+    (needed===null?'➖ Chưa có môn phái để đối chiếu DPS tối thiểu':parsed.dps>=needed?'✅ Đạt mức tối thiểu':'❌ Chưa đạt, thiếu '+fmt(needed-parsed.dps)+' DPS')+
     (previous&&parsed.dps<=previous.dps?'\n🏆 Giữ kỷ lục tuần: '+fmt(previous.dps)+' DPS.':'\n🏆 Đã cập nhật bảng TOP DPS.'),
     allowedMentions:{repliedUser:false}});
 }
