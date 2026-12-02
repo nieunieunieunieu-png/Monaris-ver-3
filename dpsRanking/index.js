@@ -1,17 +1,18 @@
 
 'use strict';
-const { Events, SlashCommandBuilder, EmbedBuilder, ButtonBuilder, ActionRowBuilder, ButtonStyle, MessageFlags } = require('discord.js');
+const { Events, SlashCommandBuilder, EmbedBuilder, ButtonBuilder, ActionRowBuilder, ButtonStyle, StringSelectMenuBuilder, MessageFlags } = require('discord.js');
 const client = require('../client');
 const { google } = require('../googleSheets/googleClient');
 const { getGoogleAuthClient } = require('../googleSheets/auth');
 const { extractDps } = require('./vision');
 const { currentClass } = require('./classRoles');
-const { uniqueCharacters } = require('./dedupe');
+const { uniqueCharacters, nameKey } = require('./dedupe');
 
 const SOURCE = '1571427564843442176';
 const BOARD = '1577309280506482759';
 const SHEET_ID = process.env.DPS_SPREADSHEET_ID || process.env.PHOBAN12_SPREADSHEET_ID || '1gEIRbebFXvVrQ3zOHueHyzXDXySTBTO6B1MuGjcv_O8';
 const MELEE = new Set(['Toái Mộng','Long Ngâm','Huyết Hà','Thiết Y']);
+const REMOVED_SHEET = 'DPS_Removed';
 // Bất kỳ môn phái nào không thuộc nhóm tay ngắn đều tính là tay dài.
 const EPHEMERAL = { flags: MessageFlags.Ephemeral };
 const DPS_SLASH_COMMANDS = [
@@ -48,11 +49,12 @@ async function ensure() {
     const api = await sheetsApi();
     const meta = await api.spreadsheets.get({spreadsheetId:SHEET_ID,fields:'sheets.properties.title'});
     const existing = new Set((meta.data.sheets||[]).map(s=>s.properties.title));
-    const additions = ['DPS_Targets','DPS_Results'].filter(name=>!existing.has(name));
+    const additions = ['DPS_Targets','DPS_Results',REMOVED_SHEET].filter(name=>!existing.has(name));
     if (additions.length) await api.spreadsheets.batchUpdate({spreadsheetId:SHEET_ID,
       requestBody:{requests:additions.map(title=>({addSheet:{properties:{title}}}))}});
     if (!existing.has('DPS_Targets')) await setRow(api,'DPS_Targets',1,['Week','MeleeMin','RangedMin','BoardMessageId','UpdatedAt']);
     if (!existing.has('DPS_Results')) await setRow(api,'DPS_Results',1,['Week','UserId','Ingame','Class','Dps','MessageId','ImageUrl','UpdatedAt']);
+    if (!existing.has(REMOVED_SHEET)) await setRow(api,REMOVED_SHEET,1,['Week','NameKey','RemovedAt','RemovedBy']);
     return api;
   })().catch(e=>{initPromise=null;throw e;});
   return initPromise;
@@ -81,6 +83,112 @@ async function resultsFor(api,week) {
   return all.map((r,i)=>({row:i+2,week:r[0],userId:String(r[1]||''),ingame:r[2]||'',
     className:r[3]||'',dps:Number(r[4]),messageId:r[5]||'',url:r[6]||'',updatedAt:r[7]||''}))
     .filter(r=>r.week===week&&r.userId&&Number.isSafeInteger(r.dps)&&r.dps>0);
+}
+// A removal applies to old screenshots only; a new upload after removal is allowed.
+async function removedFor(api,week) {
+  const rows=await getRows(api,REMOVED_SHEET,'A2:D10000');
+  const deleted=new Map();
+  for (const r of rows) {
+    if(r[0]!==week || !r[1])continue;
+    const when=Date.parse(r[2]||'');
+    if(Number.isFinite(when))deleted.set(r[1],Math.max(deleted.get(r[1])||0,when));
+  }
+  return deleted;
+}
+async function recordedIds(api) {
+  const all=await getRows(api,'DPS_Results','A2:H10000');
+  return new Set(all.map(r=>String(r[5]||'')).filter(Boolean));
+}
+async function suppressCharacter(api,week,ingame,actorId) {
+  const key=nameKey(ingame);
+  if(!key)return 0;
+  // Record the deletion first so older images cannot be backfilled again.
+  const removedAt=new Date().toISOString();
+  await append(api,REMOVED_SHEET,[week,key,removedAt,actorId]);
+  const all=await getRows(api,'DPS_Results','A2:H10000');
+  const patches=[];
+  for(let j=0;j<all.length;j++) {
+    const row=all[j];
+    if(row[0]===week && nameKey(row[2])===key && Number(row[4])>0) {
+      // Keep message ID and original information for audit/backfill blocking.
+      patches.push({range:"'DPS_Results'!E"+(j+2),values:[[0]]});
+    }
+  }
+  if(patches.length)await api.spreadsheets.values.batchUpdate({
+    spreadsheetId:SHEET_ID,requestBody:{valueInputOption:'RAW',data:patches}
+  });
+  return patches.length;
+}
+function managerControls(week,results,page=0) {
+  const entries=uniqueCharacters(results);
+  const totalPages=Math.max(1,Math.ceil(entries.length/25));
+  const current=Math.min(Math.max(0,page),totalPages-1);
+  const slice=entries.slice(current*25,(current+1)*25);
+  if(!slice.length)return {content:'📊 Tuần này chưa có kết quả DPS để xóa.',components:[]};
+  const options=slice.map(x=>({
+    label:(clean(x.ingame)||'Không rõ tên').slice(0,100),
+    description:(fmt(x.dps)+' DPS'+(x.className?' · '+clean(x.className):'')).slice(0,100),
+    value:String(x.row)
+  }));
+  const components=[new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder().setCustomId('dps:select:'+week)
+      .setPlaceholder('Chọn nhân vật cần xóa kết quả')
+      .addOptions(options)
+  )];
+  if(totalPages>1)components.push(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('dps:page:'+week+':'+(current-1)).setLabel('Trang trước').setStyle(ButtonStyle.Secondary).setDisabled(current===0),
+    new ButtonBuilder().setCustomId('dps:page:'+week+':'+(current+1)).setLabel('Trang sau').setStyle(ButtonStyle.Secondary).setDisabled(current===totalPages-1)
+  ));
+  return {content:'⚙️ **Quản lý DPS — tuần '+week+'**\nChọn người chơi để xóa khỏi BXH (trang '+(current+1)+'/'+totalPages+').',
+    components};
+}
+async function manageBoard(i) {
+  if(!owner(i))return i.reply({content:'⛔ Chỉ chủ bot có quyền chỉnh sửa BXH.',...EPHEMERAL});
+  await i.deferReply(EPHEMERAL);
+  const week=i.customId.split(':')[2];
+  if(week!==weekId())return i.editReply('Chỉ hỗ trợ chỉnh sửa BXH tuần hiện tại.');
+  const api=await ensure();
+  return i.editReply(managerControls(week,await resultsFor(api,week)));
+}
+async function managePage(i) {
+  if(!owner(i))return i.reply({content:'⛔ Chỉ chủ bot có quyền chỉnh sửa BXH.',...EPHEMERAL});
+  await i.deferUpdate();
+  const [, , week,rawPage]=i.customId.split(':');
+  if(week!==weekId())return i.editReply({content:'Bảng tuần này đã hết hạn.',components:[]});
+  const api=await ensure();
+  return i.editReply(managerControls(week,await resultsFor(api,week),Number(rawPage)||0));
+}
+async function selectRemoval(i) {
+  if(!owner(i))return i.reply({content:'⛔ Chỉ chủ bot có quyền xóa kết quả.',...EPHEMERAL});
+  await i.deferUpdate();
+  const week=i.customId.split(':')[2];
+  if(week!==weekId())return i.editReply({content:'Bảng tuần này đã hết hạn.',components:[]});
+  const row=Number(i.values?.[0]);
+  const api=await ensure(),all=await resultsFor(api,week);
+  const entry=all.find(x=>x.row===row);
+  if(!entry)return i.editReply({content:'Kết quả đã thay đổi. Hãy mở lại mục Chỉnh sửa BXH.',components:[]});
+  return i.editReply({
+    content:'⚠️ **Xác nhận xóa khỏi BXH**\nNhân vật: **'+clean(entry.ingame)+'**\nDPS: **'+fmt(entry.dps)+'**\n' +
+      'Mọi bản ghi trùng tên trong tuần sẽ bị loại khỏi BXH. Ảnh cũ không tự nhập lại; ảnh mới vẫn được chấp nhận.',
+    components:[new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('dps:delete:'+week+':'+row)
+        .setLabel('Xác nhận xóa').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId('dps:cancel:'+week)
+        .setLabel('Hủy').setStyle(ButtonStyle.Secondary)
+    )]
+  });
+}
+async function confirmRemoval(i) {
+  if(!owner(i))return i.reply({content:'⛔ Chỉ chủ bot có quyền xóa kết quả.',...EPHEMERAL});
+  await i.deferUpdate();
+  const [, , week,rawRow]=i.customId.split(':');
+  if(week!==weekId())return i.editReply({content:'Bảng tuần này đã hết hạn.',components:[]});
+  const row=Number(rawRow),api=await ensure(),all=await resultsFor(api,week);
+  const entry=all.find(x=>x.row===row);
+  if(!entry)return i.editReply({content:'Kết quả đã được xóa hoặc thay đổi.',components:[]});
+  const deleted=await suppressCharacter(api,week,entry.ingame,i.user.id);
+  await refreshBoard();
+  return i.editReply({content:'✅ Đã loại **'+clean(entry.ingame)+'** khỏi BXH ('+deleted+' bản ghi).',components:[]});
 }
 async function profileFor(api,id) {
   const all=await getRows(api,'Character_Profiles','A2:D3000');
@@ -158,7 +266,8 @@ function refreshBoard() {
     const payload={
       embeds:[boardEmbed(target,results)],
       components:[new ActionRowBuilder().addComponents(new ButtonBuilder()
-        .setCustomId('dps:min:'+week).setLabel('DPS tối thiểu').setEmoji('🎯').setStyle(ButtonStyle.Primary))],
+        .setCustomId('dps:min:'+week).setLabel('DPS tối thiểu').setEmoji('🎯').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('dps:manage:'+week).setLabel('Chỉnh sửa BXH').setEmoji('⚙️').setStyle(ButtonStyle.Secondary))],
       allowedMentions:{parse:[]}
     };
     let old=target.messageId?await channel.messages.fetch(target.messageId).catch(()=>null):null;
@@ -206,7 +315,7 @@ async function processImage(m, silent = false) {
     return;
   }
   const results=await resultsFor(api,week);
-  if(results.some(r=>r.messageId===m.id))return;
+  if((await recordedIds(api)).has(m.id))return;
   const className=await classFromDiscord(m.author.id,m.guild);
   const files=images(m);
   if(files.length!==1) {
@@ -216,6 +325,11 @@ async function processImage(m, silent = false) {
   const parsed=await extractDps(files[0]);
   if(!parsed.dps) {
     if (!silent) return m.reply({content:'⚠️ '+(parsed.error||'Không nhận diện được số DPS.')+' Chưa ghi vào bảng.',allowedMentions:{repliedUser:false}});
+    return;
+  }
+  const removed=await removedFor(api,week);
+  if((removed.get(nameKey(parsed.name))||0)>=(m.createdTimestamp||Date.now())) {
+    if(!silent)await m.reply({content:'⚠️ Kết quả của ảnh cũ này đã bị chủ bot loại khỏi BXH. Vui lòng gửi ảnh mới nếu muốn cập nhật.',allowedMentions:{repliedUser:false}});
     return;
   }
   const previous=results.find(r=>r.userId===m.author.id);
@@ -274,8 +388,7 @@ async function backfillThisWeek() {
     }
     // Oldest first; a newer/better score replaces an older one.
     messages.sort((a,b)=>a.createdTimestamp-b.createdTimestamp);
-    const existing = await resultsFor(api, weekId());
-    const knownMessages = new Set(existing.map(x=>x.messageId));
+    const knownMessages = await recordedIds(api);
     const candidates = messages.filter(m=>!knownMessages.has(m.id)).slice(-80);
     for (const m of candidates) pendingImages.push({message:m,silent:true});
     if (candidates.length) {
@@ -292,6 +405,11 @@ client.on(Events.InteractionCreate,async i=>{
   try {
     if(i.isChatInputCommand()&&i.commandName==='dpsmuctieu')return await setTarget(i);
     if(i.isButton()&&i.customId?.startsWith('dps:min:'))return await minimum(i);
+    if(i.isButton()&&i.customId?.startsWith('dps:manage:'))return await manageBoard(i);
+    if(i.isButton()&&i.customId?.startsWith('dps:page:'))return await managePage(i);
+    if(i.isStringSelectMenu()&&i.customId?.startsWith('dps:select:'))return await selectRemoval(i);
+    if(i.isButton()&&i.customId?.startsWith('dps:delete:'))return await confirmRemoval(i);
+    if(i.isButton()&&i.customId?.startsWith('dps:cancel:'))return i.update({content:'Đã hủy thao tác.',components:[]});
   } catch(error) {
     console.error('[DpsRanking] Interaction:',error.message);
     const reply='❌ Lỗi DPS. Xem Render Logs [DpsRanking].';
