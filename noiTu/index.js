@@ -188,7 +188,8 @@ async function resetCommand(i) {
     await announce('🔄 **ĐÃ RESET NỐI TỪ**\n' +
       '🎲 Từ mở đầu: **'+seed+'**\n' +
       '➡️ Hãy nối tiếp bằng cụm **đúng 2 tiếng** bắt đầu với **'+lastWord(seed)+'**.');
-    return '✅ Đã reset và bắt đầu chuỗi mới bằng **'+seed+'** tại <#'+CHANNEL_ID+'>.';
+    console.log('[NoiTu] reset v2-auto-seed:',seed);
+    return '✅ Đã tự mở chuỗi bằng **'+seed+'** tại <#'+CHANNEL_ID+'>. (Nối Từ v2)';
   });
   await i.editReply(result);
 }
@@ -253,6 +254,7 @@ client.on(Events.InteractionCreate,async i=>{
   }
 });
 client.once(Events.ClientReady,()=>{
+  console.log('[NoiTu] v2-auto-seed active: /reset-noitu tự chọn từ khởi đầu');
   loadDictionary().catch(e=>console.error('[NoiTu] Từ điển:',e.message));
   ready().then(()=>enqueue(()=>expire())).catch(e=>console.error('[NoiTu] Khởi tạo:',e.message));
   const timer=setInterval(()=>enqueue(async()=>{await ready();await expire();})
