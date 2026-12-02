@@ -11,16 +11,16 @@ const OWNER_ID = '1398428399357268068';
 const MARKER = 'MONARIS_COLOR_PICK_V1';
 const PREFIX = '🎨 Màu • ';
 const PALETTE = [
-  { emoji: '🩷', label: 'Hồng Sakura', color: 0xF48FB1 },
-  { emoji: '🟥', label: 'Đỏ Ruby', color: 0xE85D75 },
-  { emoji: '🟧', label: 'Cam San Hô', color: 0xFF9A62 },
-  { emoji: '🟨', label: 'Vàng Nắng', color: 0xF5C95B },
-  { emoji: '🟩', label: 'Xanh Mint', color: 0x52C9A5 },
-  { emoji: '🩵', label: 'Xanh Băng', color: 0x7AD7E8 },
-  { emoji: '🟦', label: 'Xanh Đại Dương', color: 0x6498EB },
-  { emoji: '🟪', label: 'Tím Lavender', color: 0xA78BFA },
-  { emoji: '🟫', label: 'Nâu Cacao', color: 0xB58B77 },
-  { emoji: '⬜', label: 'Bạc Ánh Trăng', color: 0xD7E1EB }
+  { emoji: '🩷', label: 'Hồng Sakura', short: 'Sakura', color: 0xF48FB1 },
+  { emoji: '🟥', label: 'Đỏ Ruby', short: 'Ruby', color: 0xE85D75 },
+  { emoji: '🟧', label: 'Cam San Hô', short: 'San Hô', color: 0xFF9A62 },
+  { emoji: '🟨', label: 'Vàng Nắng', short: 'Nắng', color: 0xF5C95B },
+  { emoji: '🟩', label: 'Xanh Mint', short: 'Mint', color: 0x52C9A5 },
+  { emoji: '🩵', label: 'Xanh Băng', short: 'Băng', color: 0x7AD7E8 },
+  { emoji: '🟦', label: 'Xanh Đại Dương', short: 'Ocean', color: 0x6498EB },
+  { emoji: '🟪', label: 'Tím Lavender', short: 'Lavender', color: 0xA78BFA },
+  { emoji: '🟫', label: 'Nâu Cacao', short: 'Cacao', color: 0xB58B77 },
+  { emoji: '⬜', label: 'Bạc Ánh Trăng', short: 'Moon', color: 0xD7E1EB }
 ];
 const COLOR_SLASH_COMMANDS = [
   new SlashCommandBuilder()
@@ -30,12 +30,12 @@ const COLOR_SLASH_COMMANDS = [
 ];
 
 const locks = new Map();
-function roleName(item) { return PREFIX + item.emoji + ' ' + item.label; }
+function roleName(item) { return item.emoji + ' ' + item.short; }
 function findColorRole(guild,item) {
-  // Keep pre-existing color roles created by earlier Monaris versions.
-  // Never create a second role just because the decorative emoji was added.
-  return guild.roles.cache.find(r => r.name === roleName(item)) ||
-    guild.roles.cache.find(r => r.name === PREFIX + item.label) || null;
+  // Match the compact role and both older naming schemes. Renaming keeps
+  // the same role ID, so members do not lose their current color.
+  const names = [roleName(item), PREFIX + item.emoji + ' ' + item.label, PREFIX + item.label];
+  return guild.roles.cache.find(r => names.includes(r.name)) || null;
 }
 async function withMemberLock(userId, task) {
   const before = locks.get(userId) || Promise.resolve();
