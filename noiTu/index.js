@@ -25,7 +25,10 @@ const NOITU_SLASH_COMMANDS = [
     .addStringOption(o=>o.setName('tu').setDescription('Ví dụ: tùy âm').setRequired(true)).toJSON(),
   new SlashCommandBuilder().setName('xoa-tu-noitu')
     .setDescription('Chủ bot gỡ cụm từ đã bổ sung thủ công')
-    .addStringOption(o=>o.setName('tu').setDescription('Cụm từ cần gỡ').setRequired(true)).toJSON()
+    .addStringOption(o=>o.setName('tu').setDescription('Cụm từ cần gỡ').setRequired(true)).toJSON(),
+  new SlashCommandBuilder().setName('kiemtra-noitu')
+    .setDescription('Chủ bot kiểm tra phiên bản và bộ từ điển Nối Từ')
+    .addStringOption(o=>o.setName('tu').setDescription('Cụm 2 tiếng cần kiểm tra').setRequired(false)).toJSON()
 ];
 
 function emptyState() {
@@ -240,11 +243,33 @@ async function modifyDictionaryCommand(i) {
   });
   await i.editReply(result);
 }
+async function inspectDictionaryCommand(i) {
+  if (i.user.id!==OWNER_ID) return i.reply({
+    content:'⛔ Chỉ chủ bot được kiểm tra từ điển.',
+    flags:MessageFlags.Ephemeral
+  });
+  await i.deferReply({flags:MessageFlags.Ephemeral});
+  const requested=(i.options.getString('tu') || 'điểm danh').trim();
+  const terms=await loadDictionary();
+  const report=[
+    '🔎 **Nối Từ v3 — Viet74K + Wiktionary**',
+    'Từ điển: '+(terms?'✅ '+terms.size.toLocaleString('vi-VN')+' mục từ':'❌ Không tải được'),
+    '“điểm danh”: '+(terms?.has('điểm danh')?'✅':'❌'),
+    '“điểm huyệt”: '+(terms?.has('điểm huyệt')?'✅':'❌'),
+    '“điểm tâm”: '+(terms?.has('điểm tâm')?'✅':'❌'),
+    '“điểm xuyết”: '+(terms?.has('điểm xuyết')?'✅':'❌'),
+    '“mixi gaming”: '+(terms?.has('mixi gaming')?'⚠️ có trong danh mục':'✅ không có'),
+    'Từ cần kiểm tra: **'+requested.replace(/[\\r\\n@*_`]/g,' ').slice(0,75)+'**',
+    'Kết quả: '+JSON.stringify(await checkMeaning(requested))
+  ];
+  await i.editReply(report.join('\\n'));
+}
 client.on(Events.MessageCreate,m=>{receive(m).catch(e=>console.error('[NoiTu] Tin nhắn:',e.message));});
 client.on(Events.InteractionCreate,async i=>{
-  if(!i.isChatInputCommand() || !['reset-noitu','ketthuc-noitu','them-tu-noitu','xoa-tu-noitu'].includes(i.commandName))return;
+  if(!i.isChatInputCommand() || !['reset-noitu','ketthuc-noitu','them-tu-noitu','xoa-tu-noitu','kiemtra-noitu'].includes(i.commandName))return;
   try {
-    if(i.commandName==='reset-noitu')await resetCommand(i);
+    if(i.commandName==='kiemtra-noitu')await inspectDictionaryCommand(i);
+    else if(i.commandName==='reset-noitu')await resetCommand(i);
     else if(i.commandName==='ketthuc-noitu')await endCommand(i);
     else await modifyDictionaryCommand(i);
   } catch(e) {
@@ -254,7 +279,7 @@ client.on(Events.InteractionCreate,async i=>{
   }
 });
 client.once(Events.ClientReady,()=>{
-  console.log('[NoiTu] v2-auto-seed active: /reset-noitu tự chọn từ khởi đầu');
+  console.log('[NoiTu] v3-dictionary active: Viet74K + Wiktionary, /kiemtra-noitu');
   loadDictionary().catch(e=>console.error('[NoiTu] Từ điển:',e.message));
   ready().then(()=>enqueue(()=>expire())).catch(e=>console.error('[NoiTu] Khởi tạo:',e.message));
   const timer=setInterval(()=>enqueue(async()=>{await ready();await expire();})
