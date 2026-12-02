@@ -4,7 +4,7 @@ const { Events, SlashCommandBuilder, EmbedBuilder, MessageFlags } = require('dis
 const client = require('../client');
 const { google } = require('../googleSheets/googleClient');
 const { getGoogleAuthClient } = require('../googleSheets/auth');
-const { checkMeaning } = require('./meaning');
+const { checkMeaning, loadDictionary } = require('./meaning');
 
 const CHANNEL_ID = '1577614428604735568';
 const OWNER_ID = '1398428399357268068';
@@ -206,6 +206,7 @@ client.on(Events.InteractionCreate,async i=>{
   }
 });
 client.once(Events.ClientReady,()=>{
+  loadDictionary().catch(e=>console.error('[NoiTu] Từ điển:',e.message));
   ready().then(()=>enqueue(()=>expire())).catch(e=>console.error('[NoiTu] Khởi tạo:',e.message));
   const timer=setInterval(()=>enqueue(async()=>{await ready();await expire();})
     .catch(e=>console.warn('[NoiTu] Hẹn giờ:',e.message)),30000);
