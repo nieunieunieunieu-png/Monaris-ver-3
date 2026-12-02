@@ -534,16 +534,17 @@ async function handleCreatePicker(interaction) {
       });
     }
     creationDrafts.delete(interaction.user.id);
+    await interaction.update({ content: '⏳ Đang tạo bảng phó bản…', components: [] });
     return finishCreateVote(interaction, draft.dungeonName, time);
   }
   const value = interaction.values?.[0];
   if (operation === 'createDay' && selectableDays().some(d => d.value === value)) draft.day = value;
-  else if (operation === 'createHour' && /^(?:0\\d|1\\d|2[0-3])$/.test(value || '')) draft.hour = value;
+  else if (operation === 'createHour' && /^(?:0\d|1\d|2[0-3])$/.test(value || '')) draft.hour = value;
   else if (operation === 'createMinute' && /^(?:00|05|10|15|20|25|30|35|40|45|50|55)$/.test(value || '')) draft.minute = value;
   else return interaction.reply({ content: '❌ Giá trị chọn không hợp lệ.', ...EPHEMERAL });
   draft.at = Date.now();
   await interaction.update({
-    content: `🏯 **${draft.dungeonName}**\\n📅 **Ngày:** ${draft.day ? draft.day.split('-').reverse().join('/') : 'Chưa chọn'}\\n⏰ **Giờ:** ${draft.hour === null ? '--' : draft.hour}:${draft.minute === null ? '--' : draft.minute}\\n\\nChọn bằng menu rồi bấm **Tạo bảng phó bản**.`,
+    content: `🏯 **${draft.dungeonName}**\n📅 **Ngày:** ${draft.day ? draft.day.split('-').reverse().join('/') : 'Chưa chọn'}\n⏰ **Giờ:** ${draft.hour === null ? '--' : draft.hour}:${draft.minute === null ? '--' : draft.minute}\n\nChọn bằng menu rồi bấm **Tạo bảng phó bản**.`,
     components: draftControls(draft)
   });
 }
@@ -567,14 +568,14 @@ async function handleCreateModal(interaction) {
   };
   creationDrafts.set(interaction.user.id, draft);
   return interaction.reply({
-    content: `🏯 **${dungeonName}**\\n📅 **Ngày:** Chưa chọn\\n⏰ **Giờ:** --:--\\n\\nChọn ngày, giờ và phút bằng menu rồi bấm **Tạo bảng phó bản**.`,
+    content: `🏯 **${dungeonName}**\n📅 **Ngày:** Chưa chọn\n⏰ **Giờ:** --:--\n\nChọn ngày, giờ và phút bằng menu rồi bấm **Tạo bảng phó bản**.`,
     components: draftControls(draft),
     ...EPHEMERAL
   });
 }
 
 async function finishCreateVote(interaction, dungeonName, time) {
-  await interaction.deferReply(EPHEMERAL);
+  // Confirmation button is already acknowledged via interaction.update().
 
   // Người đang Timeout không thể thao tác vote.
   let member;
