@@ -425,42 +425,127 @@ function canManage(interaction) {
 // FORM TAO VOTE
 // ==========================================
 
+// Discord không có trục cuộn chọn ngày/giờ trong modal.
+// Thay ô nhập thủ công bằng các menu chọn số: ngày, giờ, phút.
+const creationDrafts = new Map(); // userId -> { dungeonName, day, hour, minute, guildId, channelId, nonce, at }
+const DRAFT_TTL_MS = 15 * 60 * 1000;
+const pad2 = number => String(number).padStart(2, '0');
+
+function vietnamDateParts(ms = Date.now()) {
+  const d = new Date(ms + 7 * 60 * 60 * 1000);
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+}
+
+function selectableDays() {
+  // 25 ngày sắp tới; ngày tính theo Việt Nam, không theo timezone của Render.
+  const now = Date.now();
+  const vnToday = vietnamDateParts(now);
+  const base = Date.UTC(vnToday.year, vnToday.month - 1, vnToday.day);
+  return Array.from({ length: 25 }, (_, index) => {
+    const day = vietnamDateParts(base - 7 * 60 * 60 * 1000 + index * 86400000);
+    const value = `${day.year}-${pad2(day.month)}-${pad2(day.day)}`;
+    return { label: `${pad2(day.day)}/${pad2(day.month)}/${day.year}${index === 0 ? ' (Hôm nay)' : index === 1 ? ' (Ngày mai)' : ''}`, value };
+  });
+}
+
+function draftControls(draft) {
+  const days = selectableDays();
+  const dayOptions = days.map(x => ({ ...x, default: draft.day === x.value }));
+  const hourOptions = Array.from({ length: 24 }, (_, n) => ({
+    label: pad2(n) + ' giờ', value: pad2(n), default: draft.hour === pad2(n)
+  }));
+  const minuteOptions = Array.from({ length: 12 }, (_, n) => ({
+    label: pad2(n * 5) + ' phút', value: pad2(n * 5), default: draft.minute === pad2(n * 5)
+  }));
+  return [
+    new ActionRowBuilder().addComponents(new StringSelectMenuBuilder()
+      .setCustomId(`${PREFIX}createDay:${draft.nonce}`)
+      .setPlaceholder('📅 Chọn ngày đi phó bản')
+      .addOptions(dayOptions)),
+    new ActionRowBuilder().addComponents(new StringSelectMenuBuilder()
+      .setCustomId(`${PREFIX}createHour:${draft.nonce}`)
+      .setPlaceholder('🕒 Chọn giờ (00–23)')
+      .addOptions(hourOptions)),
+    new ActionRowBuilder().addComponents(new StringSelectMenuBuilder()
+      .setCustomId(`${PREFIX}createMinute:${draft.nonce}`)
+      .setPlaceholder('⏱️ Chọn phút (mỗi 5 phút)')
+      .addOptions(minuteOptions)),
+    new ActionRowBuilder().addComponents(new ButtonBuilder()
+      .setCustomId(`${PREFIX}createConfirm:${draft.nonce}`)
+      .setLabel('Tạo bảng phó bản')
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(!draft.day || draft.hour === null || draft.minute === null))
+  ];
+}
+
 function createVoteModal() {
-  const dungeonInput = new TextInputBuilder()
-    .setCustomId('dungeon')
-    .setLabel('Tên phó bản')
-    .setPlaceholder('Ví dụ: Thiên Cơ Mê Thành')
-    .setStyle(TextInputStyle.Short)
-    .setMaxLength(100)
-    .setRequired(true);
-
-  const timeInput = new TextInputBuilder()
-    .setCustomId('time')
-    .setLabel('Thời gian')
-    .setPlaceholder('Ví dụ: 20:00 ngày 01/12/2026')
-    .setStyle(TextInputStyle.Short)
-    .setMaxLength(100)
-    .setRequired(true);
-
   return new ModalBuilder()
     .setCustomId(`${PREFIX}create`)
     .setTitle('Tạo vote phó bản 12 người')
-    .addComponents(
-      new ActionRowBuilder().addComponents(dungeonInput),
-      new ActionRowBuilder().addComponents(timeInput)
-    );
+    .addComponents(new ActionRowBuilder().addComponents(
+      new TextInputBuilder()
+        .setCustomId('dungeon')
+        .setLabel('Tên phó bản')
+        .setPlaceholder('Ví dụ: Thiên Cơ Mê Thành')
+        .setStyle(TextInputStyle.Short)
+        .setMaxLength(100)
+        .setRequired(true)
+    ));
 }
 
 async function handleSlashCommand(interaction) {
   if (!canCreate(interaction)) {
-    return interaction.reply({
-      content: 'Bạn không có quyền tạo vote phó bản.',
-      ...EPHEMERAL
-    });
+    return interaction.reply({ content: 'Bạn không có quyền tạo vote phó bản.', ...EPHEMERAL });
   }
-
-  // Chi mo form, CHUA dang bang vote.
   await interaction.showModal(createVoteModal());
+}
+
+function getDraft(interaction) {
+  const nonce = interaction.customId.split(':')[2];
+  const draft = creationDrafts.get(interaction.user.id);
+  if (!draft || draft.nonce !== nonce || draft.guildId !== interaction.guildId ||
+      draft.channelId !== interaction.channelId || Date.now() - draft.at > DRAFT_TTL_MS) {
+    creationDrafts.delete(interaction.user.id);
+    return null;
+  }
+  return draft;
+}
+
+async function handleCreatePicker(interaction) {
+  if (!canCreate(interaction)) {
+    return interaction.reply({ content: '❌ Không có quyền tạo bảng vote.', ...EPHEMERAL });
+  }
+  const draft = getDraft(interaction);
+  if (!draft) {
+    return interaction.reply({ content: '❌ Phiên tạo bảng hết hạn. Hãy dùng /phoban12 lại.', ...EPHEMERAL });
+  }
+  const operation = interaction.customId.split(':')[1];
+  if (operation === 'createConfirm') {
+    if (!draft.day || draft.hour === null || draft.minute === null) {
+      return interaction.reply({ content: '❌ Vui lòng chọn ngày, giờ và phút.', ...EPHEMERAL });
+    }
+    const [year, month, day] = draft.day.split('-');
+    const time = `${draft.hour}:${draft.minute} ngày ${day}/${month}/${year}`;
+    const startAt = parseRaidTime(time, new Date().toISOString());
+    if (!startAt || startAt <= Date.now() + CLOSE_EARLY_MS) {
+      return interaction.reply({
+        content: '❌ Đã qua hạn báo danh (trước giờ đi 30 phút). Hãy chọn thời gian khác.',
+        ...EPHEMERAL
+      });
+    }
+    creationDrafts.delete(interaction.user.id);
+    return finishCreateVote(interaction, draft.dungeonName, time);
+  }
+  const value = interaction.values?.[0];
+  if (operation === 'createDay' && selectableDays().some(d => d.value === value)) draft.day = value;
+  else if (operation === 'createHour' && /^(?:0\\d|1\\d|2[0-3])$/.test(value || '')) draft.hour = value;
+  else if (operation === 'createMinute' && /^(?:00|05|10|15|20|25|30|35|40|45|50|55)$/.test(value || '')) draft.minute = value;
+  else return interaction.reply({ content: '❌ Giá trị chọn không hợp lệ.', ...EPHEMERAL });
+  draft.at = Date.now();
+  await interaction.update({
+    content: `🏯 **${draft.dungeonName}**\\n📅 **Ngày:** ${draft.day ? draft.day.split('-').reverse().join('/') : 'Chưa chọn'}\\n⏰ **Giờ:** ${draft.hour === null ? '--' : draft.hour}:${draft.minute === null ? '--' : draft.minute}\\n\\nChọn bằng menu rồi bấm **Tạo bảng phó bản**.`,
+    components: draftControls(draft)
+  });
 }
 
 // ==========================================
@@ -469,42 +554,26 @@ async function handleSlashCommand(interaction) {
 
 async function handleCreateModal(interaction) {
   if (!canCreate(interaction)) {
-    return interaction.reply({
-      content: 'Bạn không có quyền tạo vote.',
-      ...EPHEMERAL
-    });
+    return interaction.reply({ content: 'Bạn không có quyền tạo vote.', ...EPHEMERAL });
   }
-
-  const dungeonName = cleanInput(
-    interaction.fields.getTextInputValue('dungeon')
-  );
-
-  const time = cleanInput(
-    interaction.fields.getTextInputValue('time')
-  );
-
-  if (!dungeonName || !time) {
-    return interaction.reply({
-      content:
-        'Vui lòng nhập tên phó bản và thời gian.',
-      ...EPHEMERAL
-    });
+  const dungeonName = cleanInput(interaction.fields.getTextInputValue('dungeon'));
+  if (!dungeonName) {
+    return interaction.reply({ content: '❌ Hãy nhập tên phó bản.', ...EPHEMERAL });
   }
+  const draft = {
+    dungeonName, day: null, hour: null, minute: null,
+    guildId: interaction.guildId, channelId: interaction.channelId,
+    nonce: interaction.id, at: Date.now()
+  };
+  creationDrafts.set(interaction.user.id, draft);
+  return interaction.reply({
+    content: `🏯 **${dungeonName}**\\n📅 **Ngày:** Chưa chọn\\n⏰ **Giờ:** --:--\\n\\nChọn ngày, giờ và phút bằng menu rồi bấm **Tạo bảng phó bản**.`,
+    components: draftControls(draft),
+    ...EPHEMERAL
+  });
+}
 
-  if (!/\b\d{1,2}\/\d{1,2}(?:\/\d{4})?\b/.test(time)) {
-    return interaction.reply({
-      content: '❌ Vui lòng nhập ngày và giờ, ví dụ: 20:00 ngày 01/12/2026.',
-      ...EPHEMERAL
-    });
-  }
-  const startAt = parseRaidTime(time, new Date().toISOString());
-  if (!startAt || startAt <= Date.now() + CLOSE_EARLY_MS) {
-    return interaction.reply({
-      content: '❌ Thời gian không hợp lệ hoặc đã qua hạn đóng báo danh (trước 30 phút).',
-      ...EPHEMERAL
-    });
-  }
-
+async function finishCreateVote(interaction, dungeonName, time) {
   await interaction.deferReply(EPHEMERAL);
 
   // Người đang Timeout không thể thao tác vote.
@@ -1301,6 +1370,8 @@ client.on(
     const isCreateModal =
       interaction.isModalSubmit() &&
       interaction.customId === `${PREFIX}create`;
+    const isCreatePicker = (interaction.isStringSelectMenu() || interaction.isButton()) &&
+      /^p12:create(?:Day|Hour|Minute|Confirm):/.test(interaction.customId || '');
 
     const isManagePanel = interaction.isButton() &&
       (interaction.customId?.startsWith(`${PREFIX}manage:`) ||
@@ -1328,6 +1399,7 @@ client.on(
     if (
       !isSlash &&
       !isCreateModal &&
+      !isCreatePicker &&
       !isRegistration &&
       !isManagePanel &&
       !isManageTarget &&
@@ -1344,6 +1416,8 @@ client.on(
         await handleSlashCommand(interaction);
       } else if (isCreateModal) {
         await handleCreateModal(interaction);
+      } else if (isCreatePicker) {
+        await handleCreatePicker(interaction);
       } else if (isManagePanel) {
         await handleManagePanel(interaction);
       } else if (isManageTarget) {
