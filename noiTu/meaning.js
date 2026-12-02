@@ -73,8 +73,8 @@ function pickStartingPhrase(terms, rng = require('node:crypto').randomInt) {
   const candidates = [];
   for (const word of terms) {
     const parts = word.split(' ');
-    if (parts.length !== 2 || !/^[\\p{L}\\p{M}]+$/u.test(parts[0]) ||
-        !/^[\\p{L}\\p{M}]+$/u.test(parts[1])) continue;
+    if (parts.length !== 2 || !/^[\p{L}\p{M}]+$/u.test(parts[0]) ||
+        !/^[\p{L}\p{M}]+$/u.test(parts[1])) continue;
     candidates.push({ word, first: parts[0], last: parts[1] });
     starts.set(parts[0], (starts.get(parts[0]) || 0) + 1);
   }
