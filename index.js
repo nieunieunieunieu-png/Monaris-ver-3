@@ -107,7 +107,7 @@ require('./character');
 require('./mechBoss');
 require('./events/voiceEvents');
 require('./tempVoice'); // phòng voice tạm: vào kênh cổng -> bot tạo phòng riêng + menu điều khiển
-require('./events/voiceFollow');
+// Disabled: do not auto-join or keep an idle voice connection (saves Render RAM).
 require('./welcome'); // người MỚI vào server: tự gán role + gửi ảnh chào
 const { initNoticeBoardState, checkNoticeBoard, checkScheduledAutoChat } = require('./AutoReply');
 require('./level'); // hệ thống Level/EXP: đếm hoạt động, cộng EXP, ghi Google Sheet + /level /toplevel /expinfo
