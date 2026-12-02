@@ -4,6 +4,7 @@ const { Events, SlashCommandBuilder, EmbedBuilder, MessageFlags } = require('dis
 const client = require('../client');
 const { google } = require('../googleSheets/googleClient');
 const { getGoogleAuthClient } = require('../googleSheets/auth');
+const { checkMeaning } = require('./meaning');
 
 const CHANNEL_ID = '1577614428604735568';
 const OWNER_ID = '1398428399357268068';
@@ -12,7 +13,6 @@ const SHEET_ID = process.env.NOITU_SPREADSHEET_ID ||
   '1gEIRbebFXvVrQ3zOHueHyzXDXySTBTO6B1MuGjcv_O8';
 const TAB = 'NoiTu_State';
 const END_AFTER_MS = 10 * 60 * 1000;
-const VOTE_AFTER_MS = 3 * 60 * 1000;
 const ACCEPT = '✅', REJECT = '❌';
 
 const NOITU_SLASH_COMMANDS = [
@@ -77,7 +77,7 @@ async function initialize() {
     const data=JSON.parse(row[1]);
     if(data && ['active','ended'].includes(data.status) &&
        Array.isArray(data.used)) {
-      state={...emptyState(),...data};
+      state={...emptyState(),...data,pending:null}; // bỏ lượt vote kiểu cũ
     }
   }
   loaded=true;
@@ -115,14 +115,8 @@ async function end(reason) {
 }
 async function expire(now=Date.now()) {
   if(state.status!=='active')return;
-  if(state.pending && now-state.pending.at>=VOTE_AFTER_MS) {
-    const name=state.pending.phrase;
-    state.pending=null;
-    await save();
-    await announce('⌛ Chưa có ai xác nhận **'+name+'** trong 3 phút, lượt này bị hủy.');
-  }
-  if(state.count>0 && !state.pending && now-state.lastAcceptedAt>=END_AFTER_MS) {
-    await end('Không có từ nối tiếp trong **10 phút**.');
+  if(state.count>0 && now-state.lastAcceptedAt>=END_AFTER_MS) {
+    await end('Không có từ nối tiếp hợp lệ trong **10 phút**.');
   }
 }
 async function receive(message) {
@@ -131,66 +125,44 @@ async function receive(message) {
   await enqueue(async()=>{
     await ready();
     await expire();
-    if(state.status!=='active') {
-      await message.react(REJECT).catch(()=>{});
-      return;
-    }
-    if(state.pending) {
-      await message.reply({content:'⏳ Đang chờ mọi người xác nhận từ **'+state.pending.phrase+
-        '** bằng ✅ hoặc ❌ trước khi nối tiếp.',allowedMentions:{repliedUser:false}});
-      return;
-    }
+    if(state.status!=='active')return;
     const phrase=validPhrase(message.content);
-    if(!phrase) {
+    const reject=async reason=>{
       await message.react(REJECT).catch(()=>{});
-      return message.reply({content:'❌ Hãy gửi cụm từ tiếng Việt gồm **2–5 tiếng**, ví dụ **hoa hồng**.',allowedMentions:{repliedUser:false}});
-    }
-    if(state.used.includes(phrase)) {
-      await message.react(REJECT).catch(()=>{});
-      return message.reply({content:'❌ Từ **'+phrase+'** đã được dùng trong chuỗi này.',allowedMentions:{repliedUser:false}});
-    }
+      if(reason)await message.reply({content:'❌ '+reason,
+        allowedMentions:{repliedUser:false}}).catch(()=>{});
+    };
+    if(!phrase)return reject('Hãy gửi cụm từ tiếng Việt gồm **2–5 tiếng**, ví dụ **hoa hồng**.');
+    if(state.used.includes(phrase))return reject('Từ **'+phrase+'** đã được dùng trong chuỗi này.');
     if(state.last && firstWord(phrase)!==lastWord(state.last)) {
-      await message.react(REJECT).catch(()=>{});
-      return message.reply({content:'❌ Cần bắt đầu bằng **'+lastWord(state.last)+'** (từ cuối của **'+state.last+'**).',allowedMentions:{repliedUser:false}});
+      return reject('Cần bắt đầu bằng **'+lastWord(state.last)+'** (từ cuối của **'+state.last+'**).');
     }
-    if(state.lastUser && state.lastUser===message.author.id) {
-      await message.react(REJECT).catch(()=>{});
-      return message.reply({content:'❌ Không được tự nối 2 lượt liên tiếp. Để người khác nối nhé!',allowedMentions:{repliedUser:false}});
+    if(state.lastUser===message.author.id) {
+      return reject('Không được tự nối hai lượt liên tiếp.');
     }
-    state.pending={id:message.id,phrase,userId:message.author.id,at:Date.now()};
-    await save();
-    await message.react(ACCEPT);
-    await message.react(REJECT);
-    await message.reply({content:'🗳️ **'+phrase+'** — Người khác hãy react ✅ nếu hợp lệ hoặc ❌ nếu không hợp lệ. Người gửi không được tự duyệt. (3 phút)',allowedMentions:{repliedUser:false}});
-  });
-}
-async function react(reaction,user) {
-  if(user.bot || ![ACCEPT,REJECT].includes(reaction.emoji.name))return;
-  if(reaction.message.channelId!==CHANNEL_ID)return;
-  await enqueue(async()=>{
-    await ready();
-    if(!state.pending || reaction.message.id!==state.pending.id || state.status!=='active')return;
-    if(user.id===state.pending.userId) {
-      await reaction.users.remove(user.id).catch(()=>{});
+    // Monaris is the sole referee; nobody needs to react.
+    const verdict=await checkMeaning(phrase);
+    if(verdict.status==='unknown') {
+      await message.react('⚠️').catch(()=>{});
+      await message.reply({content:'⚠️ Monaris chưa xác minh được nghĩa của **'+phrase+
+        '**. Từ này chưa được tính; hãy gửi cụm khác.'+
+        (verdict.reason?' ('+verdict.reason+')':''),
+        allowedMentions:{repliedUser:false}}).catch(()=>{});
       return;
     }
-    await expire();
-    if(!state.pending || reaction.message.id!==state.pending.id)return;
-    const pending=state.pending;
-    state.pending=null;
-    if(reaction.emoji.name===ACCEPT) {
-      state.used.push(pending.phrase);
-      state.last=pending.phrase;
-      state.lastUser=pending.userId;
-      state.count+=1;
-      state.lastAcceptedAt=Date.now();
-      await save();
-      await announce('✅ **HỢP LỆ:** '+pending.phrase+' — từ cần nối tiếp: **'+lastWord(pending.phrase)+'**.\n' +
-        '🔗 Chuỗi hiện có **'+state.count+'** từ.');
-    } else {
-      await save();
-      await announce('❌ **KHÔNG HỢP LỆ:** '+pending.phrase+'. Người khác có thể gửi từ mới.');
+    if(verdict.status==='invalid') {
+      return reject('Cụm từ **'+phrase+'** không được công nhận.'+
+        (verdict.reason?' '+verdict.reason:''));
     }
+    state.used.push(phrase);
+    state.last=phrase;
+    state.lastUser=message.author.id;
+    state.count+=1;
+    state.lastAcceptedAt=Date.now();
+    await save();
+    await message.react(ACCEPT).catch(()=>{});
+    await message.reply({content:'✅ **Hợp lệ!** Nối tiếp từ **'+lastWord(phrase)+
+      '**. (Chuỗi: '+state.count+' lượt)',allowedMentions:{repliedUser:false}}).catch(()=>{});
   });
 }
 async function resetCommand(i) {
@@ -223,7 +195,6 @@ async function endCommand(i) {
   await i.editReply(result);
 }
 client.on(Events.MessageCreate,m=>{receive(m).catch(e=>console.error('[NoiTu] Tin nhắn:',e.message));});
-client.on(Events.MessageReactionAdd,(r,u)=>{react(r,u).catch(e=>console.error('[NoiTu] Reaction:',e.message));});
 client.on(Events.InteractionCreate,async i=>{
   if(!i.isChatInputCommand() || !['reset-noitu','ketthuc-noitu'].includes(i.commandName))return;
   try {
