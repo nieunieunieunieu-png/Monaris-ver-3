@@ -87,20 +87,36 @@ async function profileFor(api,id) {
   return r?{ingame:clean(r[2])||'Chưa đặt tên',className:String(r[3]).trim()}:null;
 }
 function boardEmbed(target,results) {
+  const sorted=[...results].sort((a,b)=>b.dps-a.dps).slice(0,20);
   const embed=new EmbedBuilder().setColor(0x758be4)
-    .setTitle('🏆 BẢNG XẾP HẠNG DPS CỌC — TUẦN '+target.week)
-    .setDescription('📷 Gửi ảnh test tại <#'+SOURCE+'>\n'+
-      'Mỗi người lấy **DPS cao nhất trong tuần**.\n\n'+
-      '⚔️ Tay ngắn tối thiểu: **'+fmt(target.melee)+' DPS**\n'+
-      '🏹 Tay dài tối thiểu: **'+fmt(target.ranged)+' DPS**')
-    .setFooter({text:'Nhấn DPS tối thiểu để xem mức yêu cầu và thành tích của bạn.'})
+    .setTitle('🏆 TOP DPS CHECK CỌC — TUẦN '+target.week)
+    .setDescription('📷 Gửi ảnh test tại <#'+SOURCE+'>\n' +
+      'Xếp hạng chung theo **DPS cao nhất mỗi người trong tuần**.\n' +
+      '✅ Đạt · ❌ Chưa đạt (theo môn phái)\n\n' +
+      '🎯 Nhấn **DPS tối thiểu** để xem ngưỡng và kết quả cá nhân.')
     .setTimestamp();
-  for(const [key,label,min] of [['melee','⚔️ TAY NGẮN',target.melee],['ranged','🏹 TAY DÀI',target.ranged]]) {
-    const top=results.filter(x=>group(x.className)===key).sort((a,b)=>b.dps-a.dps).slice(0,10);
-    const lines=top.map((x,i)=>(i+1)+'. **'+clean(x.ingame)+'** — **'+fmt(x.dps)+' DPS** '+(x.dps>=min?'✅':'❌'));
-    embed.addFields({name:label,value:lines.length?lines.join('\n').slice(0,1024):'*Chưa có kết quả*'});
+  if(!sorted.length) {
+    embed.addFields({name:'📊 BẢNG XẾP HẠNG',value:'*Chưa có thành tích tuần này.*'});
+  } else {
+    // Tách thành nhiều field chỉ để đáp ứng giới hạn 1024 ký tự của Discord;
+    // vẫn là MỘT bảng xếp hạng liên tục, không chia theo nhóm tay ngắn/dài.
+    const lines=sorted.map((x,i)=>{
+      const minimum=group(x.className)==='melee'?target.melee:target.ranged;
+      const icon=i===0?'🥇':i===1?'🥈':i===2?'🥉':String(i+1)+'.';
+      return icon+' **'+clean(x.ingame)+'** · '+clean(x.className)+
+        ' — **'+fmt(x.dps)+' DPS** '+(x.dps>=minimum?'✅':'❌');
+    });
+    let part='',section=1;
+    for(const line of lines) {
+      if(part && (part.length+line.length+1)>1000) {
+        embed.addFields({name:section===1?'📊 BẢNG XẾP HẠNG':'📊 TIẾP THEO',value:part});
+        part='';section++;
+      }
+      part+=(part?'\n':'')+line;
+    }
+    if(part) embed.addFields({name:section===1?'📊 BẢNG XẾP HẠNG':'📊 TIẾP THEO',value:part});
   }
-  return embed;
+  return embed.setFooter({text:'Tay ngắn: Toái Mộng, Long Ngâm, Huyết Hà, Thiết Y · Còn lại: tay dài'});
 }
 function refreshBoard() {
   boardChain=boardChain.catch(()=>{}).then(async()=>{
