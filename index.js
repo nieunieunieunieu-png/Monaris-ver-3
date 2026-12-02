@@ -27,6 +27,7 @@ const client = require('./client');
 // Các module của Monaris
 require('./welcome');
 require('./autoRole');
+require('./colorRoles'); // bang pick role mau trang tri theo emoji
 require('./character');
 require('./mechBoss');
 require('./bantime'); // Ban tam thoi va tu dong go ban
