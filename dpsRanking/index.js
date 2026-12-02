@@ -1,0 +1,204 @@
+
+'use strict';
+const { Events, SlashCommandBuilder, EmbedBuilder, ButtonBuilder, ActionRowBuilder, ButtonStyle, MessageFlags } = require('discord.js');
+const client = require('../client');
+const { google } = require('../googleSheets/googleClient');
+const { getGoogleAuthClient } = require('../googleSheets/auth');
+const { extractDps } = require('./vision');
+
+const SOURCE = '1571427564843442176';
+const BOARD = '1577309280506482759';
+const SHEET_ID = process.env.DPS_SPREADSHEET_ID || process.env.PHOBAN12_SPREADSHEET_ID || '1gEIRbebFXvVrQ3zOHueHyzXDXySTBTO6B1MuGjcv_O8';
+const MELEE = new Set(['Toái Mộng','Long Ngâm','Huyết Hà','Thiết Y']);
+const CLASSES = new Set([...MELEE,'Tố Vấn','Thần Tương','Cửu Linh']);
+const EPHEMERAL = { flags: MessageFlags.Ephemeral };
+const DPS_SLASH_COMMANDS = [
+  new SlashCommandBuilder().setName('dpsmuctieu').setDescription('Chủ bot cập nhật mức DPS tối thiểu cho tuần này')
+    .addIntegerOption(o => o.setName('tayngan').setDescription('Mức tối thiểu tay ngắn').setMinValue(1).setRequired(true))
+    .addIntegerOption(o => o.setName('taydai').setDescription('Mức tối thiểu tay dài').setMinValue(1).setRequired(true)).toJSON()
+];
+let initPromise = null;
+const pendingImages = [];
+let processing = false;
+let boardChain = Promise.resolve();
+
+function weekId() {
+  const d = new Date(Date.now() + 7 * 3600000);
+  const weekday = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() - weekday + 1);
+  return d.toISOString().slice(0,10);
+}
+const fmt = n => Number(n).toLocaleString('vi-VN');
+const group = cls => MELEE.has(cls) ? 'melee' : 'ranged';
+function owner(i) {
+  const id = String(process.env.ADMIN_USER_ID || process.env.BOT_CREATOR_DISCORD_ID || '').trim();
+  return Boolean(id && i.user.id === id);
+}
+const clean = s => String(s || '').replace(/[\r\n@*_~|<>]/g,' ').trim().slice(0,70);
+
+async function sheetsApi() {
+  const auth = await getGoogleAuthClient();
+  if (!auth) throw new Error('Google Sheets chưa được xác thực');
+  return google.sheets({version:'v4',auth});
+}
+async function ensure() {
+  if (!initPromise) initPromise = (async () => {
+    const api = await sheetsApi();
+    const meta = await api.spreadsheets.get({spreadsheetId:SHEET_ID,fields:'sheets.properties.title'});
+    const existing = new Set((meta.data.sheets||[]).map(s=>s.properties.title));
+    const additions = ['DPS_Targets','DPS_Results'].filter(name=>!existing.has(name));
+    if (additions.length) await api.spreadsheets.batchUpdate({spreadsheetId:SHEET_ID,
+      requestBody:{requests:additions.map(title=>({addSheet:{properties:{title}}}))}});
+    if (!existing.has('DPS_Targets')) await setRow(api,'DPS_Targets',1,['Week','MeleeMin','RangedMin','BoardMessageId','UpdatedAt']);
+    if (!existing.has('DPS_Results')) await setRow(api,'DPS_Results',1,['Week','UserId','Ingame','Class','Dps','MessageId','ImageUrl','UpdatedAt']);
+    return api;
+  })().catch(e=>{initPromise=null;throw e;});
+  return initPromise;
+}
+async function getRows(api,tab,range) {
+  const r=await api.spreadsheets.values.get({spreadsheetId:SHEET_ID,range:"'"+tab+"'!"+range});
+  return r.data.values||[];
+}
+async function setRow(api,tab,row,values) {
+  return api.spreadsheets.values.update({spreadsheetId:SHEET_ID,range:"'"+tab+"'!A"+row,
+    valueInputOption:'RAW',requestBody:{values:[values]}});
+}
+async function append(api,tab,values) {
+  return api.spreadsheets.values.append({spreadsheetId:SHEET_ID,range:"'"+tab+"'!A1",
+    insertDataOption:'INSERT_ROWS',valueInputOption:'RAW',requestBody:{values:[values]}});
+}
+async function targetFor(api,week) {
+  const all=await getRows(api,'DPS_Targets','A2:E1000');
+  const idx=all.findIndex(r=>r[0]===week);
+  if(idx<0)return null;
+  const r=all[idx];
+  return {row:idx+2,week,melee:Number(r[1])||0,ranged:Number(r[2])||0,messageId:String(r[3]||'')};
+}
+async function resultsFor(api,week) {
+  const all=await getRows(api,'DPS_Results','A2:H10000');
+  return all.map((r,i)=>({row:i+2,week:r[0],userId:String(r[1]||''),ingame:r[2]||'',
+    className:r[3]||'',dps:Number(r[4]),messageId:r[5]||'',url:r[6]||''}))
+    .filter(r=>r.week===week&&r.userId&&Number.isSafeInteger(r.dps)&&r.dps>0);
+}
+async function profileFor(api,id) {
+  const all=await getRows(api,'Character_Profiles','A2:D3000');
+  const matches=all.filter(r=>String(r[0])===id&&CLASSES.has(String(r[3]||'').trim()));
+  const r=matches.at(-1);
+  return r?{ingame:clean(r[2])||'Chưa đặt tên',className:String(r[3]).trim()}:null;
+}
+function boardEmbed(target,results) {
+  const embed=new EmbedBuilder().setColor(0x758be4)
+    .setTitle('🏆 BẢNG XẾP HẠNG DPS CỌC — TUẦN '+target.week)
+    .setDescription('📷 Gửi ảnh test tại <#'+SOURCE+'>\n'+
+      'Mỗi người lấy **DPS cao nhất trong tuần**.\n\n'+
+      '⚔️ Tay ngắn tối thiểu: **'+fmt(target.melee)+' DPS**\n'+
+      '🏹 Tay dài tối thiểu: **'+fmt(target.ranged)+' DPS**')
+    .setFooter({text:'Nhấn DPS tối thiểu để xem mức yêu cầu và thành tích của bạn.'})
+    .setTimestamp();
+  for(const [key,label,min] of [['melee','⚔️ TAY NGẮN',target.melee],['ranged','🏹 TAY DÀI',target.ranged]]) {
+    const top=results.filter(x=>group(x.className)===key).sort((a,b)=>b.dps-a.dps).slice(0,10);
+    const lines=top.map((x,i)=>(i+1)+'. <@'+x.userId+'> ('+clean(x.className)+') — **'+fmt(x.dps)+'** '+(x.dps>=min?'✅':'❌'));
+    embed.addFields({name:label,value:lines.length?lines.join('\n').slice(0,1024):'*Chưa có kết quả*'});
+  }
+  return embed;
+}
+function refreshBoard() {
+  boardChain=boardChain.catch(()=>{}).then(async()=>{
+    const api=await ensure(),week=weekId(),target=await targetFor(api,week);
+    if(!target||!target.melee||!target.ranged)return;
+    const results=await resultsFor(api,week);
+    const channel=await client.channels.fetch(BOARD);
+    if(!channel?.send)throw new Error('Không tìm thấy kênh bảng xếp hạng.');
+    const payload={
+      embeds:[boardEmbed(target,results)],
+      components:[new ActionRowBuilder().addComponents(new ButtonBuilder()
+        .setCustomId('dps:min:'+week).setLabel('DPS tối thiểu').setEmoji('🎯').setStyle(ButtonStyle.Primary))],
+      allowedMentions:{parse:[]}
+    };
+    let old=target.messageId?await channel.messages.fetch(target.messageId).catch(()=>null):null;
+    if(old?.author?.id===client.user.id)await old.edit(payload);
+    else {
+      const sent=await channel.send(payload);
+      await setRow(api,'DPS_Targets',target.row,[week,target.melee,target.ranged,sent.id,new Date().toISOString()]);
+    }
+  });
+  return boardChain;
+}
+async function setTarget(i) {
+  if(!owner(i))return i.reply({content:'❌ Chỉ chủ bot được cập nhật DPS tối thiểu.',...EPHEMERAL});
+  await i.deferReply(EPHEMERAL);
+  const melee=i.options.getInteger('tayngan',true);
+  const ranged=i.options.getInteger('taydai',true);
+  const api=await ensure(),week=weekId(),current=await targetFor(api,week);
+  const value=[week,melee,ranged,current?.messageId||'',new Date().toISOString()];
+  if(current)await setRow(api,'DPS_Targets',current.row,value);
+  else await append(api,'DPS_Targets',value);
+  await refreshBoard();
+  return i.editReply('✅ Tuần **'+week+'** đã cập nhật:\n⚔️ Tay ngắn: **'+fmt(melee)+' DPS**\n🏹 Tay dài: **'+fmt(ranged)+' DPS**.');
+}
+async function minimum(i) {
+  await i.deferReply(EPHEMERAL);
+  const week=i.customId.split(':')[2],api=await ensure(),target=await targetFor(api,week);
+  if(!target)return i.editReply('Chưa thiết lập DPS tối thiểu.');
+  const profile=await profileFor(api,i.user.id);
+  if(!profile)return i.editReply('🎯 Tay ngắn: **'+fmt(target.melee)+' DPS**\n🎯 Tay dài: **'+fmt(target.ranged)+' DPS**\n\nBạn chưa có môn phái trong hồ sơ nhân vật.');
+  const needed=group(profile.className)==='melee'?target.melee:target.ranged;
+  const results=await resultsFor(api,week),best=results.find(r=>r.userId===i.user.id);
+  const result=best?(best.dps>=needed?'✅ Đạt yêu cầu, vượt '+fmt(best.dps-needed)+' DPS.':'❌ Chưa đạt, thiếu '+fmt(needed-best.dps)+' DPS.'):'📸 Chưa có kết quả tuần này.';
+  return i.editReply('⚔️ **'+profile.className+'**\n🎯 Mức tối thiểu: **'+fmt(needed)+' DPS**\n'+
+    (best?'📊 Kỷ lục: **'+fmt(best.dps)+' DPS**\n':'')+result);
+}
+const images=m=>[...m.attachments.values()].filter(a=>
+  ['image/png','image/jpeg','image/webp'].includes(String(a.contentType||'').split(';')[0].toLowerCase()));
+async function processImage(m) {
+  const api=await ensure(),week=weekId(),target=await targetFor(api,week);
+  if(!target||!target.melee||!target.ranged)return;
+  const results=await resultsFor(api,week);
+  if(results.some(r=>r.messageId===m.id))return;
+  const profile=await profileFor(api,m.author.id);
+  if(!profile)return m.reply({content:'⚠️ Chưa tìm thấy hồ sơ môn phái của bạn. Hãy đăng ký nhân vật trước.',allowedMentions:{repliedUser:false}});
+  const files=images(m);
+  if(files.length!==1)return m.reply({content:'📷 Vui lòng gửi 1 ảnh DPS mỗi tin nhắn để tránh đọc nhầm.',allowedMentions:{repliedUser:false}});
+  const parsed=await extractDps(files[0]);
+  if(!parsed.dps)return m.reply({content:'⚠️ '+(parsed.error||'Không nhận diện được số DPS.')+' Chưa ghi vào bảng.',allowedMentions:{repliedUser:false}});
+  const previous=results.find(r=>r.userId===m.author.id);
+  if(!previous||parsed.dps>previous.dps) {
+    const value=[week,m.author.id,profile.ingame,profile.className,parsed.dps,m.id,files[0].url,new Date().toISOString()];
+    if(previous)await setRow(api,'DPS_Results',previous.row,value);
+    else await append(api,'DPS_Results',value);
+    await refreshBoard();
+  }
+  const needed=group(profile.className)==='melee'?target.melee:target.ranged;
+  return m.reply({content:'📊 **'+profile.className+' — '+fmt(parsed.dps)+' DPS**\n'+
+    (parsed.dps>=needed?'✅ Đạt mức tối thiểu':'❌ Chưa đạt, thiếu '+fmt(needed-parsed.dps)+' DPS')+
+    (previous&&parsed.dps<=previous.dps?'\n🏆 Giữ kỷ lục tuần: '+fmt(previous.dps)+' DPS.':'\n🏆 Đã cập nhật bảng TOP DPS.'),
+    allowedMentions:{repliedUser:false}});
+}
+async function drain() {
+  if(processing)return;
+  processing=true;
+  try {
+    while(pendingImages.length) {
+      const m=pendingImages.shift();
+      try {await processImage(m);}catch(error){console.error('[DpsRanking]',error.message);}
+    }
+  } finally {processing=false;}
+}
+client.on(Events.MessageCreate,m=>{
+  if(m.channelId!==SOURCE||!m.guild||!m.author||m.author.bot||m.webhookId||!m.attachments?.size||!images(m).length)return;
+  if(pendingImages.length>100)return;
+  pendingImages.push(m);void drain();
+});
+client.on(Events.InteractionCreate,async i=>{
+  try {
+    if(i.isChatInputCommand()&&i.commandName==='dpsmuctieu')return await setTarget(i);
+    if(i.isButton()&&i.customId?.startsWith('dps:min:'))return await minimum(i);
+  } catch(error) {
+    console.error('[DpsRanking] Interaction:',error.message);
+    const reply='❌ Lỗi DPS. Xem Render Logs [DpsRanking].';
+    if(i.deferred||i.replied)await i.editReply(reply).catch(()=>{});
+    else await i.reply({content:reply,...EPHEMERAL}).catch(()=>{});
+  }
+});
+client.once(Events.ClientReady,()=>{refreshBoard().catch(e=>console.warn('[DpsRanking] Board:',e.message));});
+module.exports={DPS_SLASH_COMMANDS};
