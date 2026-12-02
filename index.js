@@ -92,6 +92,7 @@ require('./activityLog/memberLog'); // ghi tin gửi/sửa/xoá của thành vi�
 require('./activityLog/memberImageArchive'); // lưu bản sao ảnh người chơi gửi vào kênh log riêng
 require('./activityLog/memberEvents'); // voice/reaction/vào-rời/ban/role/kênh (chỉ lắng nghe)
 require('./activityLog/voiceAudit'); // nhật ký voice riêng: vào/rời/chuyển, tạo/xóa/đổi tên kênh
+require('./dpsRanking'); // nhận ảnh DPS, lưu bảng theo tuần và công bố TOP
 require('./activityLog/logSearch'); // lệnh /logtim (Bông)
 require('./keywordFilter'); // đăng ký TRƯỚC các handler khác để xoá tin nhạy cảm sớm nhất có thể
 require('./antiSpam'); // chống spam tin giống nhau ở kênh ANTISPAM_CHANNEL_IDS: cảnh báo -> cấm chat -> ghi tab "Spam Chat"
@@ -245,6 +246,13 @@ for (const command of TAROT_SLASH_COMMANDS) {
   if (!allSlashCommands.some(
     item => item.name === command.name
   )) {
+    allSlashCommands.push(command);
+  }
+}
+
+const { DPS_SLASH_COMMANDS } = require('./dpsRanking');
+for (const command of DPS_SLASH_COMMANDS) {
+  if (!allSlashCommands.some(item => item.name === command.name)) {
     allSlashCommands.push(command);
   }
 }
