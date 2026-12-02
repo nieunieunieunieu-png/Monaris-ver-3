@@ -65,4 +65,29 @@ async function checkMeaning(phrase) {
   return { status:'valid', reason:'Có trong từ điển tiếng Việt.' };
 }
 
-module.exports = { checkMeaning, loadDictionary, parseDictionary, normalizeWord };
+// Pick only a valid two-syllable entry which has at least one possible
+// different two-syllable continuation in the same dictionary.
+function pickStartingPhrase(terms, rng = require('node:crypto').randomInt) {
+  if (!terms?.size) return null;
+  const starts = new Map();
+  const candidates = [];
+  for (const word of terms) {
+    const parts = word.split(' ');
+    if (parts.length !== 2 || !/^[\\p{L}\\p{M}]+$/u.test(parts[0]) ||
+        !/^[\\p{L}\\p{M}]+$/u.test(parts[1])) continue;
+    candidates.push({ word, first: parts[0], last: parts[1] });
+    starts.set(parts[0], (starts.get(parts[0]) || 0) + 1);
+  }
+  const playable = candidates.filter(entry =>
+    (starts.get(entry.last) || 0) > (entry.first === entry.last ? 1 : 0)
+  );
+  return playable.length ? playable[rng(playable.length)].word : null;
+}
+async function randomStartingPhrase() {
+  return pickStartingPhrase(await loadDictionary());
+}
+
+module.exports = {
+  checkMeaning, loadDictionary, parseDictionary, normalizeWord,
+  pickStartingPhrase, randomStartingPhrase
+};
