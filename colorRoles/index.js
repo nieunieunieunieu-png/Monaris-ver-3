@@ -13,12 +13,14 @@ const PREFIX = '🎨 Màu • ';
 const PALETTE = [
   { emoji: '🩷', label: 'Hồng Sakura', short: 'Sakura', color: 0xF48FB1 },
   { emoji: '🟥', label: 'Đỏ Ruby', short: 'Ruby', color: 0xE85D75 },
+  { emoji: '🔴', label: 'Đỏ Rực', short: 'Đỏ Rực', color: 0xFF3030 },
   { emoji: '🟧', label: 'Cam San Hô', short: 'San Hô', color: 0xFF9A62 },
   { emoji: '🟨', label: 'Vàng Nắng', short: 'Nắng', color: 0xF5C95B },
   { emoji: '🟩', label: 'Xanh Mint', short: 'Mint', color: 0x52C9A5 },
   { emoji: '🩵', label: 'Xanh Băng', short: 'Băng', color: 0x7AD7E8 },
   { emoji: '🟦', label: 'Xanh Đại Dương', short: 'Ocean', color: 0x6498EB },
   { emoji: '🟪', label: 'Tím Lavender', short: 'Lavender', color: 0xA78BFA },
+  { emoji: '💜', label: 'Tím Đậm', short: 'Tím Đậm', color: 0x6D28D9 },
   { emoji: '🟫', label: 'Nâu Cacao', short: 'Cacao', color: 0xB58B77 },
   { emoji: '⬜', label: 'Bạc Ánh Trăng', short: 'Moon', color: 0xD7E1EB }
 ];
