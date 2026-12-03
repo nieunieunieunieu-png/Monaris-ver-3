@@ -767,6 +767,21 @@ for (const emoji of i.guild.emojis.cache.values()) {
             error.message;
         }
 
+        // Chỉ mở kênh chat khi hồ sơ đã lưu và role môn phái đã được gán.
+        let accessStatus='⚠️ Chưa mở kênh; hãy kiểm tra role môn phái.';
+        if(roleStatus.startsWith('Đã cấp role')) {
+          try {
+            const verified=await require('../onboarding').grantVerified(member);
+            if(verified) {
+              await require('../autoRole').grantPlayer(member);
+              await require('../welcome').assignWelcomeRole(member);
+              accessStatus='✅ Đã mở khóa kênh chat.';
+            } else accessStatus='ℹ️ Chủ server chưa bật chế độ bắt buộc báo danh.';
+          } catch(error) {
+            accessStatus='⚠️ Chưa cấp được quyền vào kênh: '+error.message;
+            console.error('[CharacterProfiles] Mở khóa kênh:',error.message);
+          }
+        }
         // Chi doi ten khi nguoi choi gui form dang ky
         const nicknameStatus = await syncNickname(member, name);
 
@@ -777,6 +792,7 @@ for (const emoji of i.guild.emojis.cache.values()) {
           `⚔️ Môn phái: **${CLASSES[index][0]}**`,
           '',
           `🎭 ${roleStatus}`,
+          accessStatus,
           `📝 ${nicknameStatus}`,
         ].join('\n'));
 
