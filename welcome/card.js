@@ -84,9 +84,10 @@ async function renderWelcomeCard({ displayName, avatarUrl, mode = 'welcome', ser
   // All names/avatars are still drawn dynamically, never baked into the image.
   // Keep old renderer until the new background file is present in this folder.
   if (fs.existsSync(MOONLIT_BACKGROUND)) {
-    const bg = await sharp(MOONLIT_BACKGROUND)
-      .resize(MOONLIT_W, MOONLIT_H, { fit:'cover', position:'centre' })
-      .png().toBuffer();
+    // Keep original WebP in the repo. Sharp composites directly from its
+    // decoded pixels, avoiding an extra full-size intermediate PNG buffer.
+    const bg = sharp(MOONLIT_BACKGROUND)
+      .resize(MOONLIT_W, MOONLIT_H, { fit:'cover', position:'centre' });
     const textFont = "'DejaVu Sans', 'Noto Sans', Arial, sans-serif";
     const titleSize = textFit(name, 20, 54, 26);
     const serverSize = textFit(guild, 21, 41, 22);
@@ -122,8 +123,8 @@ async function renderWelcomeCard({ displayName, avatarUrl, mode = 'welcome', ser
       <path d="M280 636 H405 M795 636 H920" stroke="#f0cd91" opacity=".65"/>
       <text x="600" y="646" text-anchor="middle" fill="#fff0c9" font-size="20" font-family="${textFont}">${esc(footer)}</text>
     </svg>`;
-    return sharp(bg).composite([{input:Buffer.from(moonOverlay)}])
-      .png({compressionLevel:8}).toBuffer();
+    return bg.composite([{input:Buffer.from(moonOverlay)}])
+      .jpeg({quality:88,mozjpeg:true}).toBuffer();
   }
 
   // Legacy fallback until the approved fantasy background asset is uploaded.
@@ -161,7 +162,8 @@ async function renderWelcomeCard({ displayName, avatarUrl, mode = 'welcome', ser
   <rect x="0" y="449" width="1200" height="51" fill="#031022" opacity=".65"/>
   <text x="600" y="483" text-anchor="middle" font-family="${FONT}" font-size="20" fill="#fff0d1">${esc(footer)}</text>
   </svg>`;
-  return sharp(background).composite([{ input: Buffer.from(overlay) }]).png({ compressionLevel: 8 }).toBuffer();
+  return sharp(background).composite([{ input: Buffer.from(overlay) }])
+    .jpeg({quality:88,mozjpeg:true}).toBuffer();
 }
 
 module.exports = { renderWelcomeCard, clipName, cleanName, FAREWELL_QUIPS };
