@@ -46,11 +46,15 @@ function buildWelcomeText(userId, serverName) {
   return [
     `🎉 Chào mừng <@${userId}> đến với **${serverName}**!`,
     '',
-    '🌸 **Bắt đầu hành trình của bạn:**',
+    '🔒 **BẮT BUỘC BÁO DANH ĐỂ MỞ KHÓA KÊNH CHAT**',
+    '⚔️ Chọn môn phái rồi nhập **tên nhân vật Ingame** để nhận role **✅ Đã Báo Danh**.',
+    '✅ Hoàn tất đăng ký: Monaris sẽ tự mở quyền xem các kênh chat.',
     roleLine,
+    '',
+    '🎨 Sau khi báo danh, bạn có thể chọn màu tên (không bắt buộc):',
     colorLine,
     '',
-    '✨ Chúc bạn có những trải nghiệm vui vẻ cùng mọi người!'
+    '🌸 Hẹn gặp bạn trong server!'
   ].filter(Boolean).join('\n');
 }
 
@@ -235,8 +239,7 @@ client.on(Events.GuildMemberAdd, async (member) => {
 
     if (member.user.bot) return;
 
-    // Gan role truoc, loi gan role khong chan loi chao.
-    await assignWelcomeRole(member);
+    // Role xem kênh chỉ cấp sau khi đăng ký môn phái và tên Ingame.
 
     // Cong tac bat/tat loi chao tren website.
     if (
@@ -388,4 +391,5 @@ client.on(Events.GuildMemberRemove, async (member) => {
 module.exports = {
   buildWelcomeText,
   buildFarewellText,
+  assignWelcomeRole,
 };
