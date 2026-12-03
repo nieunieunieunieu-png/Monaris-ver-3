@@ -188,7 +188,7 @@ function panel(guild) {
       '',
       ...lines,
       '',
-      '📝 Sau khi chọn, Monaris sẽ gửi nút đăng ký hoặc đổi môn phái.',
+      '📝 Thả emoji chọn môn phái, sau đó bấm **Báo danh** trên bảng này để nhập tên Ingame.',
       '🎮 Đăng ký mới: nhập **tên nhân vật Ingame**.',
       '🔄 Đã đăng ký: đổi môn phái mà không cần nhập lại tên.',
       '✨ Monaris sẽ tự động cấp role môn phái.',
@@ -204,10 +204,15 @@ function panelComponents() {
   return [
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
+        .setCustomId(`${PREFIX}register`)
+        .setLabel('Báo danh / nhập Ingame')
+        .setEmoji('📝')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
         .setCustomId(`${PREFIX}choose`)
         .setLabel('Đổi môn phái / cập nhật hồ sơ')
         .setEmoji('🔄')
-        .setStyle(ButtonStyle.Primary)
+        .setStyle(ButtonStyle.Secondary)
     )
   ];
 }
@@ -240,15 +245,6 @@ function button(guildId, userId, index) {
       )
       .setLabel('Đổi môn phái (giữ tên)')
       .setStyle(ButtonStyle.Secondary)
-  );
-}
-
-function registrationButton(guildId, userId, index) {
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`${PREFIX}open:${guildId}:${userId}:${index}`)
-      .setLabel('📝 Báo danh - ' + CLASSES[index][0])
-      .setStyle(ButtonStyle.Primary)
   );
 }
 
@@ -402,33 +398,15 @@ client.on(Events.MessageReactionAdd, async (reaction, user) => {
       return;
     }
 
-    const key = `${message.guildId}:${user.id}`;
-    const now = Date.now();
-
-    if (now - (cooldown.get(key) || 0) < 12000) {
-      return;
+    // One persistent button on the original class panel. Never post a public
+    // per-member signup message or send DMs after emoji selection.
+    // Upgrade existing panels in place, preserving existing reactions.
+    if (!message.components?.some(row=>row.components?.some(
+      component=>component.customId===`${PREFIX}register`
+    ))) {
+      try {await message.edit({embeds:[panel(message.guild)],components:panelComponents()});}
+      catch(e){console.warn('[CharacterProfiles] Không thêm được nút Báo danh trên bảng cũ:',e.message);}
     }
-
-    cooldown.set(key, now);
-
-    if (cooldown.size > 2000) {
-      cooldown.clear();
-    }
-
-    // Discord cannot open a modal directly from a reaction event.
-    // Show the registration button in the same channel (never DM the user).
-    // Only the member who reacted can open the form.
-    const notice = await message.channel.send({
-      content: `📝 <@${user.id}> **BÁO DANH NHÂN VẬT**\n` +
-        `⚔️ Môn phái: **${CLASSES[index][0]}**\n` +
-        'Bấm **Báo danh** bên dưới để nhập tên nhân vật Ingame. ' +
-        'Bảng này chỉ dành cho bạn.',
-      components: [registrationButton(message.guildId, user.id, index)],
-      allowedMentions: { users: [user.id] }
-    });
-    // Auto-remove the temporary prompt to keep the channel tidy.
-    const timer = setTimeout(() => notice.delete().catch(()=>{}), 5 * 60 * 1000);
-    timer.unref?.();
   } catch (error) {
     console.error('[CharacterProfiles] Reaction:', error);
   }
@@ -626,6 +604,24 @@ for (const emoji of i.guild.emojis.cache.values()) {
       }
 
       return i.editReply('Đã xóa hồ sơ.' + status);
+    }
+
+    // Show the Discord modal privately to the member clicking the shared
+    // registration button. Reaction events cannot directly open modals.
+    if (isComponent && i.customId === `${PREFIX}register` && i.isButton()) {
+      if(!i.inGuild()) return i.reply('Chỉ dùng trong server.');
+      const member=await i.guild.members.fetch({user:i.user.id,force:true});
+      const {getClassRole}=require('../onboarding');
+      let index=-1;
+      for(let j=0;j<CLASSES.length;j++) {
+        const role=await getClassRole(i.guild,CLASSES[j][0]);
+        if(role && member.roles.cache.has(role.id)) {index=j;break;}
+      }
+      if(index<0) return i.reply({
+        content:'⚔️ Bạn chưa chọn môn phái. Hãy thả emoji môn phái trên bảng trước khi báo danh.',
+        ...EPH
+      });
+      return i.showModal(modal(i.guildId,i.user.id,index));
     }
 
     // Nút trên bảng cũ: chọn trực tiếp môn phái, không cần react lại.
