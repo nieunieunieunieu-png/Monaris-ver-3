@@ -119,4 +119,4 @@ client.on(Events.InteractionCreate,async i=>{
     else await i.reply({content:msg,flags:MessageFlags.Ephemeral}).catch(()=>{});
   }
 });
-module.exports={ONBOARDING_SLASH_COMMANDS,grantClassOnPick};
+module.exports={ONBOARDING_SLASH_COMMANDS,grantClassOnPick,getClassRole};
