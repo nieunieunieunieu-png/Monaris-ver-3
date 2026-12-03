@@ -395,7 +395,10 @@ client.on(Events.MessageReactionAdd, async (reaction, user) => {
       await require('../onboarding').grantClassOnPick(member,CLASSES[index][0]);
     } catch(e) {
       console.error('[CharacterProfiles] Class role on reaction:',e.message);
-      await user.send('⚠️ Monaris chưa gán được role môn phái: '+e.message).catch(()=>{});
+      await message.channel.send({
+        content: `<@${user.id}> ⚠️ Chưa gán được role môn phái. Vui lòng báo Admin.`,
+        allowedMentions:{ users:[user.id] }
+      }).catch(()=>{});
       return;
     }
 
@@ -416,8 +419,8 @@ client.on(Events.MessageReactionAdd, async (reaction, user) => {
     // Show the registration button in the same channel (never DM the user).
     // Only the member who reacted can open the form.
     const notice = await message.channel.send({
-      content: `📝 <@${user.id}> **BÁO DANH NHÂN VẬT**\\n` +
-        `⚔️ Môn phái: **${CLASSES[index][0]}**\\n` +
+      content: `📝 <@${user.id}> **BÁO DANH NHÂN VẬT**\n` +
+        `⚔️ Môn phái: **${CLASSES[index][0]}**\n` +
         'Bấm **Báo danh** bên dưới để nhập tên nhân vật Ingame. ' +
         'Bảng này chỉ dành cho bạn.',
       components: [registrationButton(message.guildId, user.id, index)],
