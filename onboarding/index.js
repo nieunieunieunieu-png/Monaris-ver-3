@@ -95,10 +95,18 @@ async function enableGate(interaction) {
   const role=await roleFor(guild,true);
   if(!role.editable) return interaction.editReply('❌ Role báo danh cao hơn hoặc bằng role Monaris.');
 
-  await guild.members.fetch();
+  // Fetch only registered people, not the full member list; avoid RAM spikes.
   let backfilled=0, backfillErrors=0;
-  for(const member of guild.members.cache.values()) {
-    if(member.user.bot || !registered.has(member.id) || member.roles.cache.has(role.id))continue;
+  for(const userId of registered) {
+    let member;
+    try { member = await guild.members.fetch(userId); }
+    catch(e) {
+      if(e.code===10007)continue; // no longer in this server
+      backfillErrors++;
+      console.error('[Onboarding] Cannot fetch member',userId,e.message);
+      continue;
+    }
+    if(member.user.bot || member.roles.cache.has(role.id))continue;
     try { await member.roles.add(role,'Monaris: khôi phục quyền cho người đã báo danh');backfilled++; }
     catch(e){backfillErrors++;console.error('[Onboarding] Backfill',member.id,e.message);}
   }
