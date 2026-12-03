@@ -89,7 +89,10 @@ async function enableGate(interaction) {
   }
   const exempt=publicChannelIds(guild);
   const all=await guild.channels.fetch();
-  if(!all.get(CLASS_CHANNEL)) return interaction.editReply('❌ Không tìm thấy kênh chọn môn phái; không khóa kênh để tránh người mới bị mắc kẹt.');
+  const classChannel=all.get(CLASS_CHANNEL);
+  if(!classChannel || !CHAT_TYPES.has(classChannel.type)) return interaction.editReply(
+    '❌ Không tìm thấy kênh đăng ký môn phái dạng chat; chưa thay đổi quyền kênh.'
+  );
   // Never lock out current users who already completed registration.
   const registered=await registeredUserIds(); // must succeed BEFORE permission changes
   const role=await roleFor(guild,true);
@@ -112,9 +115,22 @@ async function enableGate(interaction) {
   }
   // Do not start lockout if the backfill is incomplete.
   if(backfillErrors) return interaction.editReply('⚠️ Có '+backfillErrors+' thành viên đã báo danh chưa được cấp role. Chưa thay đổi quyền kênh.');
+  // Ensure all new members can actually reach registration, even without the
+  // former auto-assigned Player role. Abort before locking on failure.
+  try {
+    await classChannel.permissionOverwrites.edit(guild.roles.everyone,{
+      ViewChannel:true,ReadMessageHistory:true,AddReactions:true,
+      SendMessages:true,UseApplicationCommands:true
+    },{reason:'Monaris: người mới phải thấy bảng môn phái để đăng ký'});
+  } catch(e) {
+    return interaction.editReply('❌ Không thể mở kênh báo danh cho người mới: '+e.message);
+  }
+  const candidates=[...all.values()].filter(ch=>ch && CHAT_TYPES.has(ch.type) &&
+    !exempt.has(ch.id) &&
+    // NEVER expose private staff/mod channels to all registered users.
+    ch.permissionsFor(guild.roles.everyone)?.has(PermissionFlagsBits.ViewChannel));
   let applied=0, failed=0;
-  for(const ch of all.values()) {
-    if(!ch || !CHAT_TYPES.has(ch.type) || exempt.has(ch.id))continue;
+  for(const ch of candidates) {
     try {
       await ch.permissionOverwrites.edit(guild.roles.everyone,
         {ViewChannel:false}, {reason:'Monaris: cần báo danh để xem kênh chat'});
@@ -136,7 +152,7 @@ async function enableGate(interaction) {
     '🔒 Kênh chat đã áp dụng: **'+applied+'**'+(failed?' · Lỗi: '+failed:'')+'\n' +
     '👥 Khôi phục role cho **'+backfilled+'** thành viên đã đăng ký trước đó.\n' +
     '📍 Kênh báo danh: <#'+CLASS_CHANNEL+'>.\n' +
-    'Lưu ý: Nếu role khác đã được cho phép ViewChannel riêng, Discord có thể vẫn cho phép xem kênh đó.'
+    '🔐 Chỉ khóa các kênh vốn công khai; kênh quản trị riêng không bị mở quyền. Nếu role khác có ViewChannel riêng, cần kiểm tra quyền đó trong Discord.'
   );
 }
 client.on(Events.InteractionCreate,async i=>{
