@@ -32,31 +32,22 @@ const PICK_COLOR_CHANNEL_ID =
   process.env.PICK_COLOR_CHANNEL_ID ||
   '1570277180234145792';
 
+const RULES_CHANNEL_ID = '1577883636005474438';
+
 // ===== LOI CHAO THANH VIEN MOI =====
 
 function buildWelcomeText(userId, serverName) {
-  const roleLine = PICK_ROLE_CHANNEL_ID
-    ? `⚔️ **Bước 1:** Chọn môn phái và đăng ký nhân vật tại <#${PICK_ROLE_CHANNEL_ID}>`
-    : '';
-
-  const colorLine = PICK_COLOR_CHANNEL_ID
-    ? `🎨 **Bước 2:** Chọn màu tên yêu thích tại <#${PICK_COLOR_CHANNEL_ID}>`
-    : '';
-
   return [
     `🎉 Chào mừng <@${userId}> đến với **${serverName}**!`,
     '',
-    '🔒 **CHỌN MÔN PHÁI ĐỂ MỞ KHÓA MỤC CHAT**',
-    '⚔️ Chỉ cần thả emoji môn phái tại bảng báo danh.',
-    '✅ Monaris tự cấp role môn phái và mở quyền xem mục **CHAT**.',
-    '🎮 Điền tên nhân vật Ingame sau nếu muốn hoàn thiện hồ sơ.',
-    roleLine,
+    '🌸 **Bắt đầu hành trình của bạn:**',
+    `📜 **Bước 1:** Đọc và tuân thủ nội quy server tại <#${RULES_CHANNEL_ID}>.`,
+    `⚔️ **Bước 2:** Chọn môn phái tại <#${PICK_ROLE_CHANNEL_ID}> để nhận role và mở mục **CHAT**.`,
+    `🎨 **Bước 3:** Chọn màu tên yêu thích tại <#${PICK_COLOR_CHANNEL_ID}> (không bắt buộc).`,
     '',
-    '🎨 Chọn màu tên yêu thích (không bắt buộc):',
-    colorLine,
-    '',
-    '🌸 Hẹn gặp bạn trong server!'
-  ].filter(Boolean).join('\n');
+    '🎮 Bạn có thể bổ sung tên nhân vật Ingame khi đăng ký hồ sơ.',
+    '✨ Chúc bạn có những trải nghiệm vui vẻ cùng mọi người!'
+  ].join('\n');
 }
 
 // ===== TU DONG GAN ROLE =====
