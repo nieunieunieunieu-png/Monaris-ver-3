@@ -68,31 +68,41 @@ async function enableGate(i) {
   if(roles.some(r=>!r.editable))
     return i.editReply('❌ Có role môn phái cao hơn Monaris, không thể cấp cho người mới.');
 
-  // Only CHAT category; leave unrelated categories and private channels untouched.
-  // Synced children inherit category overwrites automatically.
+  // Protect private channels: only gate children which were already public.
+  const children=await guild.channels.fetch();
+  const publicChildren=[...children.values()].filter(ch=>ch && ch.parentId===category.id &&
+    ch.permissionsFor(guild.roles.everyone)?.has(PermissionFlagsBits.ViewChannel));
   try {
-    await category.permissionOverwrites.edit(guild.roles.everyone,
-      {ViewChannel:false},{reason:'Monaris: chọn môn phái trước khi xem CHAT'});
-    for(const role of unique) {
-      await category.permissionOverwrites.edit(role,
-        {ViewChannel:true},{reason:'Monaris: môn phái được xem CHAT'});
-    }
-    // Registration channel remains accessible outside CHAT.
     await registration.permissionOverwrites.edit(guild.roles.everyone,
       {ViewChannel:true,ReadMessageHistory:true,AddReactions:true},
-      {reason:'Monaris: ai cũng xem được bảng báo danh'});
+      {reason:'Monaris: giữ bảng môn phái công khai'});
+    await category.permissionOverwrites.edit(guild.roles.everyone,
+      {ViewChannel:false},{reason:'Monaris: chọn môn phái trước khi xem CHAT'});
+    for(const role of unique)
+      await category.permissionOverwrites.edit(role,
+        {ViewChannel:true},{reason:'Monaris: role môn phái được xem CHAT'});
   }catch(e){
-    console.error('[Onboarding] Set permissions:',e);
-    return i.editReply('❌ Có lỗi khi thiết lập quyền CHAT: '+e.message);
+    console.error('[Onboarding] Category permissions:',e);
+    return i.editReply('❌ Có lỗi khi thiết lập CHAT: '+e.message);
   }
-  const children=await guild.channels.fetch();
-  const unsynced=children.filter(ch=>ch && ch.parentId===category.id &&
-    typeof ch.permissionsLocked==='boolean' && !ch.permissionsLocked);
-  return i.editReply('✅ **CHAT đã yêu cầu chọn môn phái.**\n' +
+  let changed=0,failed=0;
+  for (const ch of publicChildren) {
+    if(ch.permissionsLocked)continue;
+    try {
+      await ch.permissionOverwrites.edit(guild.roles.everyone,
+        {ViewChannel:false},{reason:'Monaris: yêu cầu chọn môn phái'});
+      for(const role of unique)
+        await ch.permissionOverwrites.edit(role,{ViewChannel:true},
+          {reason:'Monaris: môn phái được xem CHAT'});
+      changed++;
+    }catch(e){failed++;console.error('[Onboarding] Channel',ch.id,e.message);}
+  }
+  return i.editReply('✅ **Đã bật chọn môn phái để xem CHAT.**\n' +
     '📂 Danh mục: <#'+CHAT_CATEGORY_ID+'>\n' +
-    '⚔️ Chọn emoji môn phái tại <#'+CLASS_CHANNEL+'> để Monaris gán role và xem CHAT ngay.\n' +
+    '⚔️ Chọn emoji môn phái tại <#'+CLASS_CHANNEL+'> là được cấp role và xem CHAT.\n' +
     'Không tạo role mới. Các danh mục khác không bị chỉnh sửa.'+
-    (unsynced.size?'\n⚠️ Có '+unsynced.size+' kênh trong CHAT chưa đồng bộ quyền theo danh mục; cần đồng bộ riêng các kênh này.':''));
+    (changed?'\nĐã xử lý '+changed+' kênh CHAT có quyền riêng.':'')+
+    (failed?'\n⚠️ Còn '+failed+' kênh chưa cập nhật được.':''));
 }
 client.on(Events.GuildMemberAdd,async member=>{
   if(member.guild.id!==GUILD_ID || member.user?.bot)return;
