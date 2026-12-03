@@ -11,7 +11,8 @@ function getSlashCommands() {
     ['../activityLog/logSearch', 'LOGSEARCH_SLASH_COMMANDS'],
     ['../whoTagMe', 'WHOTAGME_SLASH_COMMANDS'], ['../character', 'CHARACTER_SLASH_COMMANDS'],
     ['../colorRoles', 'COLOR_SLASH_COMMANDS'],
-    ['../noiTu', 'NOITU_SLASH_COMMANDS']
+    ['../noiTu', 'NOITU_SLASH_COMMANDS'],
+    ['../onboarding', 'ONBOARDING_SLASH_COMMANDS']
   ];
   return groups.flatMap(([modulePath, key]) => require(modulePath)[key]);
 }
