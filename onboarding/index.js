@@ -155,6 +155,25 @@ async function enableGate(interaction) {
     '🔐 Chỉ khóa các kênh vốn công khai; kênh quản trị riêng không bị mở quyền. Nếu role khác có ViewChannel riêng, cần kiểm tra quyền đó trong Discord.'
   );
 }
+// Direct welcome reminder for new members. The public welcome post remains
+// available if the user's Discord privacy settings block direct messages.
+client.on(Events.GuildMemberAdd, async member => {
+  if (!member.guild || member.guild.id!==GUILD_ID || member.user?.bot) return;
+  try {
+    const verified=await roleFor(member.guild,false);
+    if (!verified || member.roles.cache.has(verified.id)) return;
+    const url='https://discord.com/channels/'+GUILD_ID+'/'+CLASS_CHANNEL;
+    await member.send({
+      content:'🔒 **CHÀO MỪNG ĐẾN SERVER!**\\n' +
+        'Để xem các kênh chat, bạn cần **báo danh nhân vật** trước.\\n' +
+        '1. Chọn emoji **môn phái** tại '+url+'\\n' +
+        '2. Điền **tên nhân vật Ingame** vào biểu mẫu Monaris gửi.\\n' +
+        '✅ Hoàn thành, Monaris sẽ cấp role **Đã Báo Danh** và mở khóa chat.'
+    });
+  } catch(error) {
+    console.info('[Onboarding] Không gửi được DM nhắc báo danh:',member.id,error.message);
+  }
+});
 client.on(Events.InteractionCreate,async i=>{
   if(!i.isChatInputCommand() || i.commandName!=='bat-baodanh')return;
   try {await enableGate(i);}
