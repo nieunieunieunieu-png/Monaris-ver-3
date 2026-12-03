@@ -46,12 +46,13 @@ function buildWelcomeText(userId, serverName) {
   return [
     `🎉 Chào mừng <@${userId}> đến với **${serverName}**!`,
     '',
-    '🔒 **BẮT BUỘC BÁO DANH ĐỂ MỞ KHÓA KÊNH CHAT**',
-    '⚔️ Chọn môn phái rồi nhập **tên nhân vật Ingame** để nhận role **✅ Đã Báo Danh**.',
-    '✅ Hoàn tất đăng ký: Monaris sẽ tự mở quyền xem các kênh chat.',
+    '🔒 **CHỌN MÔN PHÁI ĐỂ MỞ KHÓA MỤC CHAT**',
+    '⚔️ Chỉ cần thả emoji môn phái tại bảng báo danh.',
+    '✅ Monaris tự cấp role môn phái và mở quyền xem mục **CHAT**.',
+    '🎮 Điền tên nhân vật Ingame sau nếu muốn hoàn thiện hồ sơ.',
     roleLine,
     '',
-    '🎨 Sau khi báo danh, bạn có thể chọn màu tên (không bắt buộc):',
+    '🎨 Chọn màu tên yêu thích (không bắt buộc):',
     colorLine,
     '',
     '🌸 Hẹn gặp bạn trong server!'
