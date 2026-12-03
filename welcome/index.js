@@ -199,7 +199,7 @@ async function sendWelcome(joined) {
 
     files = [
       new AttachmentBuilder(png, {
-        name: 'chao-mung.png',
+        name: 'chao-mung.jpg',
       }),
     ];
   } catch (error) {
@@ -338,7 +338,7 @@ client.on(Events.GuildMemberRemove, async (member) => {
 
       files = [
         new AttachmentBuilder(png, {
-          name: 'tam-biet.png',
+          name: 'tam-biet.jpg',
         }),
       ];
 
