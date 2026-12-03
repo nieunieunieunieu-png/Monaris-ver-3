@@ -609,19 +609,31 @@ for (const emoji of i.guild.emojis.cache.values()) {
     // Show the Discord modal privately to the member clicking the shared
     // registration button. Reaction events cannot directly open modals.
     if (isComponent && i.customId === `${PREFIX}register` && i.isButton()) {
-      if(!i.inGuild()) return i.reply('Chỉ dùng trong server.');
-      const member=await i.guild.members.fetch({user:i.user.id,force:true});
-      const {getClassRole}=require('../onboarding');
-      let index=-1;
-      for(let j=0;j<CLASSES.length;j++) {
-        const role=await getClassRole(i.guild,CLASSES[j][0]);
-        if(role && member.roles.cache.has(role.id)) {index=j;break;}
-      }
-      if(index<0) return i.reply({
+      if (!i.inGuild()) return i.reply('Chỉ dùng trong server.');
+      // Discord requires the modal as the INITIAL interaction response (<3 s).
+      // Use the interaction member role snapshot and the guild role cache;
+      // never fetch members / roles from the Discord API before showModal().
+      const memberRoles = i.member?.roles;
+      const assigned = new Set(
+        Array.isArray(memberRoles) ? memberRoles.map(String) :
+        memberRoles?.cache ? [...memberRoles.cache.keys()] : []
+      );
+      const configured = mapping();
+      const normalizeName = value => String(value || '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const index = CLASSES.findIndex(([className]) => {
+        const configuredId = configured[className];
+        if (configuredId && assigned.has(String(configuredId))) return true;
+        return i.guild.roles.cache.some(role =>
+          assigned.has(role.id) && normalizeName(role.name) === normalizeName(className)
+        );
+      });
+      if (index < 0) return i.reply({
         content:'⚔️ Bạn chưa chọn môn phái. Hãy thả emoji môn phái trên bảng trước khi báo danh.',
         ...EPH
       });
-      return i.showModal(modal(i.guildId,i.user.id,index));
+      return i.showModal(modal(i.guildId, i.user.id, index));
     }
 
     // Nút trên bảng cũ: chọn trực tiếp môn phái, không cần react lại.
