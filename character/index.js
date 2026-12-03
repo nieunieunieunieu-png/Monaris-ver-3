@@ -243,6 +243,15 @@ function button(guildId, userId, index) {
   );
 }
 
+function registrationButton(guildId, userId, index) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`${PREFIX}open:${guildId}:${userId}:${index}`)
+      .setLabel('📝 Báo danh - ' + CLASSES[index][0])
+      .setStyle(ButtonStyle.Primary)
+  );
+}
+
 function modal(guildId, userId, index) {
   return new ModalBuilder()
     .setCustomId(
@@ -403,36 +412,20 @@ client.on(Events.MessageReactionAdd, async (reaction, user) => {
       cooldown.clear();
     }
 
-    const row = button(message.guildId, user.id, index);
-
-    const content =
-      `⚔️ Bạn đã chọn **${CLASSES[index][0]}**.\n` +
-      'Bấm **Đăng ký / đổi tên** để nhập Ingame, hoặc **Đổi môn phái** nếu đã có hồ sơ.';
-
-    try {
-      await user.send({
-        content,
-        components: [row],
-      });
-    } catch {
-      // Nếu người chơi chặn DM:
-      // gửi nút ở kênh và tự xóa sau 2 phút.
-      const notice = await message.channel.send({
-        content:
-          `<@${user.id}> Bạn đang tắt DM.\n` +
-          `Bấm nút để đăng ký **${CLASSES[index][0]}**.\n` +
-          'Chỉ bạn mới có thể sử dụng nút này.',
-        components: [row],
-        allowedMentions: { users: [user.id] },
-      });
-
-      const timer = setTimeout(
-        () => notice.delete().catch(() => {}),
-        120000
-      );
-
-      timer.unref?.();
-    }
+    // Discord cannot open a modal directly from a reaction event.
+    // Show the registration button in the same channel (never DM the user).
+    // Only the member who reacted can open the form.
+    const notice = await message.channel.send({
+      content: `📝 <@${user.id}> **BÁO DANH NHÂN VẬT**\\n` +
+        `⚔️ Môn phái: **${CLASSES[index][0]}**\\n` +
+        'Bấm **Báo danh** bên dưới để nhập tên nhân vật Ingame. ' +
+        'Bảng này chỉ dành cho bạn.',
+      components: [registrationButton(message.guildId, user.id, index)],
+      allowedMentions: { users: [user.id] }
+    });
+    // Auto-remove the temporary prompt to keep the channel tidy.
+    const timer = setTimeout(() => notice.delete().catch(()=>{}), 5 * 60 * 1000);
+    timer.unref?.();
   } catch (error) {
     console.error('[CharacterProfiles] Reaction:', error);
   }
