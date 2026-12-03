@@ -2,11 +2,15 @@
 // Dat welcome-background.png trong cung thu muc welcome/ voi file nay.
 const sharp = require('sharp');
 const path = require('path');
+const fs = require('fs');
 const { WELCOME_AVATAR_TIMEOUT_MS } = require('../config');
 
 const W = 1200;
 const H = 500;
+const MOONLIT_W = 1200;
+const MOONLIT_H = 675;
 const BACKGROUND = path.join(__dirname, 'welcome-background.png');
+const MOONLIT_BACKGROUND = path.join(__dirname, 'welcome-moonlit-background.webp');
 const FONT = "'Noto Sans CJK SC', 'DejaVu Sans', 'Noto Sans', Arial, sans-serif";
 const QUIPS = [
   'Giang ho lam neo, chung ta mot nha!',
@@ -76,12 +80,57 @@ async function renderWelcomeCard({ displayName, avatarUrl, mode = 'welcome', ser
   const nameSize = textFit(name, 23, 54, 27);
   const guildSize = textFit(guild, 25, 37, 21);
 
-  // Anh nen goc khong bi ve lai. Resize cover, giu phan duoi co cung dien.
+  // New approved moonlit fantasy concept uses the ORIGINAL clean artwork.
+  // All names/avatars are still drawn dynamically, never baked into the image.
+  // Keep old renderer until the new background file is present in this folder.
+  if (fs.existsSync(MOONLIT_BACKGROUND)) {
+    const bg = await sharp(MOONLIT_BACKGROUND)
+      .resize(MOONLIT_W, MOONLIT_H, { fit:'cover', position:'centre' })
+      .png().toBuffer();
+    const textFont = "'DejaVu Sans', 'Noto Sans', Arial, sans-serif";
+    const titleSize = textFit(name, 20, 54, 26);
+    const serverSize = textFit(guild, 21, 41, 22);
+    const avatarMarkup = avatar
+      ? `<image href="${avatar}" x="99" y="229" width="192" height="192" clip-path="url(#moon-avatar)" preserveAspectRatio="xMidYMid slice"/>`
+      : '<circle cx="195" cy="325" r="96" fill="#263e68"/><text x="195" y="347" text-anchor="middle" font-size="65" fill="#f9dfac">✦</text>';
+    const moonOverlay = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+      <defs>
+        <linearGradient id="moon-panel" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#061835" stop-opacity=".96"/>
+          <stop offset="1" stop-color="#142c58" stop-opacity=".94"/>
+        </linearGradient>
+        <radialGradient id="moon-light">
+          <stop offset="0" stop-color="#fae2ae" stop-opacity=".75"/>
+          <stop offset="1" stop-color="#f3c56c" stop-opacity="0"/>
+        </radialGradient>
+        <clipPath id="moon-avatar"><circle cx="195" cy="325" r="96"/></clipPath>
+      </defs>
+      <rect width="1200" height="675" fill="#07132c" opacity=".16"/>
+      <rect x="305" y="178" width="840" height="344" rx="30" fill="url(#moon-panel)" stroke="#f6ce8b" stroke-width="3"/>
+      <rect x="318" y="191" width="814" height="318" rx="22" fill="none" stroke="#f8dfad" opacity=".6"/>
+      <path d="M680 181 Q725 147 770 181" fill="none" stroke="#f7d28b" stroke-width="3"/>
+      <text x="725" y="244" text-anchor="middle" fill="#f9dfb4" font-size="25" font-family="${textFont}" letter-spacing="6">${title}</text>
+      <text x="725" y="330" text-anchor="middle" fill="#ffffff" font-size="${titleSize}" font-weight="bold" font-family="${textFont}">${esc(name)}</text>
+      <path d="M535 352 H915" stroke="#f4cc87" stroke-width="2"/>
+      <text x="725" y="403" text-anchor="middle" fill="#f5e7d4" font-size="28" font-family="${textFont}">${subtitle}</text>
+      <text x="725" y="470" text-anchor="middle" fill="#ffe0a2" font-size="${serverSize}" font-weight="bold" font-family="${textFont}">${esc(guild)}</text>
+      <circle cx="195" cy="325" r="122" fill="url(#moon-light)"/>
+      <circle cx="195" cy="325" r="108" fill="#0e1c36" stroke="#f5d68f" stroke-width="9"/>
+      ${avatarMarkup}
+      <circle cx="195" cy="325" r="97" fill="none" stroke="#fff3d0" stroke-width="3"/>
+      <rect x="0" y="600" width="1200" height="75" fill="#03122c" opacity=".68"/>
+      <path d="M280 636 H405 M795 636 H920" stroke="#f0cd91" opacity=".65"/>
+      <text x="600" y="646" text-anchor="middle" fill="#fff0c9" font-size="20" font-family="${textFont}">${esc(footer)}</text>
+    </svg>`;
+    return sharp(bg).composite([{input:Buffer.from(moonOverlay)}])
+      .png({compressionLevel:8}).toBuffer();
+  }
+
+  // Legacy fallback until the approved fantasy background asset is uploaded.
   const background = await sharp(BACKGROUND)
     .resize(W, H, { fit: 'cover', position: sharp.strategy.attention })
     .png().toBuffer();
 
-  // Khung chu ben phai, avatar ben trai; giu canh phao hoa va cung dien.
   const overlay = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <defs>
     <linearGradient id="shade" x1="0" y1="0" x2="1" y2="0">
