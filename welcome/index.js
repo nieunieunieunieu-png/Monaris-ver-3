@@ -283,13 +283,8 @@ client.on(Events.GuildMemberRemove, async (member) => {
   try {
     if (!WELCOME_ENABLED) return;
 
-    if (
-      !require('../features').isEnabled(
-        'tambietthanhvien'
-      )
-    ) {
-      return;
-    }
+    // Farewell messages follow WELCOME_ENABLED directly.
+    // A separately disabled dashboard switch must not silently suppress them.
 
     if (
       !member.guild ||
@@ -300,11 +295,11 @@ client.on(Events.GuildMemberRemove, async (member) => {
 
     if (member.user && member.user.bot) return;
 
-    const channel = await resolveWelcomeChannel(
-      member.guild
-    );
-
-    if (!channel) return;
+    const channel = await resolveWelcomeChannel(member.guild);
+    if (!channel) {
+      console.warn('[welcome] Không tìm được kênh gửi lời tạm biệt:', member.guild.id);
+      return;
+    }
 
     const name = nameOf(member);
     const serverName = member.guild.name;
