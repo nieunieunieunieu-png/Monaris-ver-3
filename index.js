@@ -24,6 +24,8 @@ const { Events } = require('discord.js');
 const http = require('http');
 
 const client = require('./client');
+// Nạp Phó Bản 12 TRƯỚC khi Discord ClientReady để scheduler nhận sự kiện khởi động.
+const { PHOBAN12_SLASH_COMMANDS } = require('./phoban12');
 // Các module của Monaris
 require('./welcome');
 require('./autoRole');
@@ -239,8 +241,7 @@ const allSlashCommands = [
   ...require('./commands/registry').getSlashCommands()
 ];
 
-// Đăng ký tính năng Báo Danh Phó Bản 12 Người.
-const { PHOBAN12_SLASH_COMMANDS } = require('./phoban12');
+// PHOBAN12_SLASH_COMMANDS đã được nạp ở đầu file để scheduler nhận ClientReady.
 
 // Tarot Reader của Monaris
 const { TAROT_SLASH_COMMANDS } = require('./tarot');
