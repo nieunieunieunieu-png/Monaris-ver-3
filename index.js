@@ -35,7 +35,7 @@ require('./mechBoss');
 require('./bantime'); // Ban tam thoi va tu dong go ban
 
 // Đăng nhập Discord
-client.login(process.env.DISCORD_TOKEN);
+// Discord login is performed once at the end of this file with error handling.
 const channelKnowledge = require('./services/channelKnowledge');
 channelKnowledge.loadKnowledge();
 
