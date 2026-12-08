@@ -702,6 +702,10 @@ async function updatePanel(vote, entries) {
 // ==========================================
 
 const SCHEDULER_INTERVAL_MS = 30 * 1000;
+// A short grace window covers normal scheduler drift, but never pings shortly
+// before the raid or after it starts. One reminder per vote, not per tick.
+const REMINDER_GRACE_MS = 90 * 1000;
+const claimedReminders = new Set();
 let schedulerBusy = false;
 let lastScheduleError = 0;
 
@@ -715,13 +719,19 @@ async function updateVoteStatus(api, vote, status) {
   vote.status = status;
 }
 
-async function markReminderSent(api, vote) {
+async function claimReminder(api, vote) {
+  // Save a durable claim BEFORE sending to Discord. If Discord succeeds but
+  // Sheets fails later, a send-then-save implementation would ping @Raid on
+  // every scheduler tick. A failed send after claiming is intentionally NOT
+  // retried automatically, because avoiding duplicate pings is the priority.
+  const claim = 'CLAIMED:' + new Date().toISOString();
   await api.spreadsheets.values.update({
     spreadsheetId: SHEET_ID,
     range: `'Phoban12_Votes'!J${vote.rowNumber}`,
     valueInputOption: 'RAW',
-    requestBody: { values: [[new Date().toISOString()]] }
+    requestBody: { values: [[claim]] }
   });
+  vote.reminderSentAt = claim;
 }
 
 async function raidRoleId(guild) {
@@ -750,7 +760,9 @@ async function closeAndRemind(api, voteId, start, now) {
       console.log('[Phoban12] Đã đóng báo danh:', voteId);
     }
 
-    if (vote.reminderSentAt || now < start - REMIND_EARLY_MS || now >= start) return;
+    const remindAt = start - REMIND_EARLY_MS;
+    if (vote.reminderSentAt || claimedReminders.has(voteId) ||
+        now < remindAt || now >= remindAt + REMINDER_GRACE_MS) return;
 
     const guild = await client.guilds.fetch(vote.guildId);
     const roleId = await raidRoleId(guild);
@@ -760,6 +772,10 @@ async function closeAndRemind(api, voteId, start, now) {
     }
     const channel = await client.channels.fetch(vote.channelId);
     if (!channel?.send) throw new Error('Không gửi được thông báo: kênh vote không tồn tại.');
+    // Prevent another tick within this process and persist the claim first.
+    // Never release a claim after an ambiguous Discord send failure.
+    claimedReminders.add(voteId);
+    await claimReminder(api, vote);
     await channel.send({
       content: `<@&${roleId}> 🔔 **Còn 15 phút đến giờ phó bản!**\n` +
         `🏯 **${vote.dungeonName}** — ⏰ **${vote.time}**\n` +
@@ -767,8 +783,7 @@ async function closeAndRemind(api, voteId, start, now) {
         `📋 [Xem đội hình](https://discord.com/channels/${vote.guildId}/${vote.channelId}/${vote.messageId})`,
       allowedMentions: { parse: [], roles: [roleId] }
     });
-    await markReminderSent(api, vote);
-    console.log('[Phoban12] Đã nhắc @raid:', voteId);
+    console.log('[Phoban12] Đã nhắc @raid đúng một lần:', voteId);
   });
 }
 
@@ -784,9 +799,9 @@ async function checkRaidSchedule() {
       if (row[1] !== GUILD_ID) continue;
       const start = parseRaidTime(row[4], row[6]);
       if (start === null) continue;
-      // Do not send late reminders for old events. Schedule remains
-      // valid for the 30-minute window before each raid.
-      if (now < start - CLOSE_EARLY_MS || now > start + 48 * 60 * 60 * 1000) continue;
+      // Never process expired raids. Reminder will only be sent inside
+      // the small window beginning exactly 15 minutes before start.
+      if (now < start - CLOSE_EARLY_MS || now >= start) continue;
       if (row[7] === 'CLOSED' && row[9]) continue;
       try {
         await closeAndRemind(api, String(row[0]), start, now);
